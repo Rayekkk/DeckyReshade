@@ -5,7 +5,7 @@
 import { definePlugin, useQuickAccessVisible } from "@decky/api";
 import { Field, PanelSection, PanelSectionRow, Router, Spinner, staticClasses } from "@decky/ui";
 import { FC, ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection } from "./about";
+import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection, UpdateBanner } from "./about";
 import { API_LABEL, checkForUpdates, Enabled, getState, performUpdate, scanGames, sessionEnded, sessionStarted, State } from "./api";
 import { GamePage } from "./game";
 import { ReshadePage, ShadersPage, TroubleshootingPage } from "./pages";
@@ -156,6 +156,7 @@ const Content: FC = () => {
     const installed = state.shaders.installed.length;
     return (
       <PageShell>
+        <UpdateBanner controller={updater()} onOpen={() => open("about", "about")} />
         {status}
         <PanelSection title="ReShade">
           {runningGame && <SectionLink icon={ICONS.game} title={`This game: ${runningGame.name}`} focus={focus("this-game")}
@@ -252,6 +253,7 @@ const ReshadeIcon = () => (
 );
 
 export default definePlugin(() => {
+  updater().watch();
   // Never fail silently: when a game set up here exits, the backend checks that ReShade actually ran.
   const lifetime = SteamClient.GameSessions.RegisterForAppLifetimeNotifications(async n => {
     if (n?.bRunning) {

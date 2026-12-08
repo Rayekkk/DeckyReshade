@@ -456,6 +456,8 @@ test('About is the last row; its page has the plugin info first and Updates last
 test('plugin updates: no published release is not "up to date"; a newer one can be downloaded', async () => {
   const h = panel();
   let tree = await open(h, state());
+  h.respond('check_for_updates', { ok: false });  // the main page's own check
+  await settle();
   find(tree, 'Field', 'About').props.onActivate();
   click(h.render(), 'Check for updates');
   h.respond('check_for_updates', { ok: true, current_version: '0.1.0', update_available: false, download_available: false,
@@ -468,9 +470,9 @@ test('plugin updates: no published release is not "up to date"; a newer one can 
   h.respond('check_for_updates', { ok: true, current_version: '0.1.0', latest_version: '0.2.0', update_available: true,
     download_available: true, asset_name: 'DeckyReshade-0.2.0.zip' });
   await settle();
-  click(h.render(), 'Download 0.2.0');
+  click(h.render(), 'Update to 0.2.0');
   assert.deepEqual(h.calls.find(c => c.name === 'perform_update').args, ['0.2.0']);
-  h.respond('perform_update', { ok: true, path: '/home/deck/Downloads/DeckyReshade-0.2.0.zip', version: '0.2.0' });
+  h.respond('perform_update', { ok: true, path: '/home/deck/Downloads/DeckyReshade-0.2.0.zip', sha256: 'ab', plugin: 'X', version: '0.2.0' });
   await settle();
   tree = h.render();
   assert.ok(find(tree, 'Field', '0.2.0 downloaded'));

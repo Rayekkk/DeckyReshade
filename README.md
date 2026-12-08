@@ -47,7 +47,7 @@ update. DeckyReshade does all of that from the Quick Access Menu and keeps track
 | Games | Windows games run through Proton that use DirectX 8, 9, 10, 11, 12 or OpenGL |
 | AutoHDR | The add-on build, a DirectX 10/11/12 game, an HDR screen and HDR turned on in Steam's display settings |
 | RenoDX | The add-on build and a mod in the RenoDX list with a direct download for the game's bitness |
-| Network | For setup, ReShade updates, shader packages and RenoDX mods |
+| Network | For setup, ReShade updates, shader packages and RenoDX mods; GitHub for plugin updates (when Decky starts, then once a day) |
 
 Native Vulkan games (and the Vulkan modes of games such as Hades or Red Dead Redemption 2) are not supported:
 ReShade hooks Vulkan as a Windows Vulkan layer, which Proton does not load. DirectX games are fine even though
@@ -73,8 +73,9 @@ switch back in **Decky Settings → General → Store channel → Default**.
 
 ### Updating
 
-Open **About → Check for updates**. When a newer release is out, **Download** saves its ZIP to your Downloads
-folder after checking it against the SHA-256 GitHub publishes; install it the same way as above. Your games stay
+Open **About → Check for updates**. When a newer release is out, **Update to <version>** checks its ZIP against the SHA-256 GitHub publishes,
+saves it to your Downloads folder and opens Decky's install window; confirm it to update. If you closed the window,
+**Install <version>** opens it again. Your games stay
 set up.
 
 ### Uninstalling
