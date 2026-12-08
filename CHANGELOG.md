@@ -2,7 +2,7 @@
 
 All notable changes to DeckyReshade, newest first.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-08
 
 ### ✨ Added
 
@@ -12,8 +12,22 @@ All notable changes to DeckyReshade, newest first.
 
 ### 🔧 Changed
 
-- **Updates:** **Update to <version>** downloads the release and opens Decky's install window; no more installing
+- **Updates:** **Update to &lt;version&gt;** downloads the release and opens Decky's install window; no more installing
   the ZIP by hand.
+- **Speed:** opening the plugin no longer pauses it while games are matched with RenoDX mods, and coming back from
+  a menu or a dialog no longer scans the library again.
+- **Speed:** a game page reads much less of a game's files to find its graphics API (Unity games, SD cards).
+- **Logs:** a refused change (for example "close the game first") is logged as a warning, not as an error with a
+  traceback.
+
+### 🐛 Fixed
+
+- **Games:** a change that failed half way (for example AutoHDR while offline) no longer records the new choice;
+  trying again could leave AutoHDR and a RenoDX mod on together.
+- **Games:** an Unreal Engine game moved to another library gets its Engine.ini back when ReShade is turned off,
+  instead of keeping it read-only.
+- **Games:** **Another RenoDX mod** shows the newest list after the RenoDX list is refreshed.
+- **Panel:** **Dismiss** hides a failed download's message at once.
 
 ## [1.0.0] - 2026-11-03
 
