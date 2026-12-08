@@ -36,7 +36,7 @@ update. DeckyReshade does all of that from the Quick Access Menu and keeps track
 | **Never fails silently** | Each game shows when ReShade last started and its errors, and whether AutoHDR got HDR; if ReShade did not start twice in a row, you are told what to change |
 | **Logs and report** | ReShade's log per game, the plugin's log, and a one-file report for bug reports |
 | **Clean rollback** | Only files the plugin wrote are removed (checked by SHA-256), and a game file or setting it changed (a shader compiler set aside, a Wine setting, an Engine.ini) is put back; your ReShade settings and presets stay (only an AutoHDR starter preset you never changed goes with AutoHDR) |
-| **Updates** | **About → Check for updates** downloads a newer release from GitHub to your Downloads folder and checks it |
+| **Updates** | A newer release shows a green banner and Decky's update badge; **Update to &lt;version&gt;** downloads it from GitHub, checks it and opens Decky's install window |
 
 ## Requirements
 
