@@ -22,13 +22,18 @@ All notable changes to DeckyReshade, newest first.
 
 ### 🐛 Fixed
 
-- **Games:** a change that failed half way (for example AutoHDR while offline) no longer records the new choice;
-  trying again could leave AutoHDR and a RenoDX mod on together.
-- **Games:** an Unreal Engine game moved to another library gets its Engine.ini back when ReShade is turned off,
-  instead of keeping it read-only.
-- **Games:** **Another RenoDX mod** shows the newest list after the RenoDX list is refreshed.
-- **Panel:** **Dismiss** hides a failed download's message at once.
-- **Plugin:** stopping or updating the plugin no longer leaves it busy at full CPU until Decky kills it after 5 s.
+**Games**
+- A change that failed half way (for example AutoHDR while offline) no longer records the new choice; trying
+  again could leave AutoHDR and a RenoDX mod on together.
+- An Unreal Engine game moved to another library gets its Engine.ini back when ReShade is turned off, instead of
+  keeping it read-only.
+- **Another RenoDX mod** shows the newest list after the RenoDX list is refreshed.
+
+**Panel**
+- **Dismiss** hides a failed download's message at once.
+
+**Plugin**
+- Stopping or updating the plugin no longer leaves it busy at full CPU until Decky kills it after 5 s.
 
 ## [1.0.0] - 2026-11-03
 
