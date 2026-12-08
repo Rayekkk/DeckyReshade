@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """Reading ReShade's log, log tails and the report."""
 

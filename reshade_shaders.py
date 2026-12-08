@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """Shader packages, from the same list ReShade's own installer offers (EffectPackages.ini in crosire/reshade-shaders).
 

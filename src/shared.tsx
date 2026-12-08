@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026 Rayekkk
+// Copyright (c) 2026 Rayek
 
 // What every page uses: text styles, turning a game on or off, copying launch options, the log dialog and page icons.
 import { ConfirmModal, Focusable, ScrollPanelGroup, showModal } from "@decky/ui";

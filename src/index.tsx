@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026 Rayekkk
+// Copyright (c) 2026 Rayek
 
 // The panel: the setup wizard until ReShade is in place, then a main list of pages (UI.md §1 level B), About last.
 import { definePlugin, useQuickAccessVisible } from "@decky/api";
@@ -234,7 +234,7 @@ const Content: FC = () => {
       <PageHeader title="About" back="ReShade" onBack={() => goBack(null)} focus={visible} />
       <AboutPage name={NAME} version={state.version} license="BSD-3-Clause"
         description="ReShade for Steam and non-Steam games under Proton, set up from Gaming Mode."
-        notes="Copyright (c) 2026 Rayekkk. Dependency notices are included in the plugin package."
+        notes="Copyright (c) 2026 Rayek. Dependency notices are included in the plugin package."
         credits={[["Downloaded on your device", "ReShade by crosire (reshade.me); AutoHDR add-on by EndlesslyFlowering; " +
           "AdvancedAutoHDR by Pumbo; RenoDX mods by their authors; shaders by theirs."]]}
         updates={updater()} home={state.home} install={`${INSTALL_HINT} Your games stay set up.`} />

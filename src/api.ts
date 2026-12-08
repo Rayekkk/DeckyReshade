@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026 Rayekkk
+// Copyright (c) 2026 Rayek
 
 // The backend's answers and calls. Every call answers { ok, error?, state?, ... } (DeckyKit D2); callers go
 // through settle() so a dead backend is an answer too, never a rejected promise.

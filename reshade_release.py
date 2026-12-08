@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """ReShade itself, fetched from reshade.me on the device, and the shader compiler it needs under Proton.
 

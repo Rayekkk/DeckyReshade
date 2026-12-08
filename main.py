@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """DeckyReshade - ReShade for Steam and non-Steam games under Proton, set up from Gaming Mode.
 

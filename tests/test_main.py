@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """The plugin as the panel drives it, with the network replaced: setup, games on and off, versions, AutoHDR,
 RenoDX, non-Steam games, logs, removing everything again, the RPC contract and stopping."""

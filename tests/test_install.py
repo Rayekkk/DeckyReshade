@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """Wine DLL overrides in a game's prefix, install/rollback safety, ReShade.ini handling and updates of installed
 games."""

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """RenoDX: per-game HDR mods that run as ReShade add-ons (github.com/clshortfuse/renodx).
 

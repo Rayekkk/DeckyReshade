@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """What the panel shows when something does not work: ReShade's own log per game, the plugin's log, and a report.
 
