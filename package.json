@@ -5,7 +5,7 @@
     "type": "git",
     "url": "git+https://github.com/Rayekkk/DeckyReshade.git"
   },
-  "description": "DeckyLoader plugin: ReShade for Steam and non-Steam games under Proton, set up and kept up to date from Gaming Mode",
+  "description": "Per-game ReShade for Steam and non-Steam games under Proton, with AutoHDR, RenoDX HDR mods, shader packages and automatic updates.",
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {

@@ -12,7 +12,7 @@
       "reshade",
       "shaders"
     ],
-    "description": "ReShade for Steam games under Proton: per-game setup, shader packages and automatic ReShade updates.",
+    "description": "Per-game ReShade for Steam and non-Steam games under Proton, with AutoHDR, RenoDX HDR mods, shader packages and automatic updates.",
     "image": ""
   }
 }
