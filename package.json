@@ -6,6 +6,7 @@
     "url": "git+https://github.com/Rayekkk/DeckyReshade.git"
   },
   "description": "Per-game ReShade for Steam and non-Steam games under Proton, with AutoHDR, RenoDX HDR mods, shader packages and automatic updates.",
+  "author": "Rayek",
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {
