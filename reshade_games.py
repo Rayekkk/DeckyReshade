@@ -205,12 +205,13 @@ def pe_info(path):
         return None
 
 
-def _mentions(path, names):
-    """Which of the byte strings in names occur (case-insensitively) in the first SCAN_LIMIT bytes of path."""
+def _mentions(path, names, enough=frozenset()):
+    """Which of the byte strings in names occur (case-insensitively) in the first SCAN_LIMIT bytes of path; reading
+    stops early once any of enough is found."""
     found, tail, read = set(), b"", 0
     try:
         with open(path, "rb") as f:
-            while read < SCAN_LIMIT and len(found) < len(names):
+            while read < SCAN_LIMIT and len(found) < len(names) and not found & enough:
                 chunk = f.read(1 << 22)
                 if not chunk:
                     break
@@ -257,9 +258,12 @@ def detect_api(exe_path):
         return api, "imports"
     wanted = (b"d3d12.dll", b"d3d11.dll", b"d3d10.dll", b"dxgi.dll", b"d3d9.dll", b"d3d8.dll", b"opengl32.dll",
               b"vulkan-1.dll")
+    newest = frozenset(wanted[:4])  # DirectX 10-12 wins over anything else found, so reading can stop there
     mentioned = set()
     for path in files:
-        mentioned |= {n.decode() for n in _mentions(path, wanted)}
+        mentioned |= {n.decode() for n in _mentions(path, wanted, newest)}
+        if _api_from(mentioned) == "dxgi":
+            break
     found = _api_from(imported | mentioned)
     if found:
         return found, "imports" if found == api else "strings"

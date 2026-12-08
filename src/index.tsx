@@ -48,12 +48,13 @@ const Content: FC = () => {
     if (r.state) { setState(r.state); setError(""); } else setError(r.error ?? "No answer from the backend.");
   }), [setState]);
 
-  // The library is scanned on every open (cheap: manifests and shortcuts), so new games and shortcuts show up.
+  // The library is scanned on every open of the menu, so new games and shortcuts show up; not when the panel comes
+  // back from a dropdown menu or a dialog, which changes nothing in it.
   const load = useCallback(() => settle(getState()).then(r => {
     if (!r.state) return setError(r.error ?? "No answer from the backend.");
     setState(r.state);
-    settle(scanGames()).then(s => s.state && setState(s.state));
-  }), [setState]);
+    if (!resumed) settle(scanGames()).then(s => s.state && setState(s.state));
+  }), [setState, resumed]);
   useEffect(() => { load(); }, [load]);
 
   // Poll while a download runs (and while any call is out: a job only shows up in the state it returns at its end).
@@ -137,7 +138,7 @@ const Content: FC = () => {
       {shown && <>
         {infoRow("Could not complete", <div role="alert" style={errorStyle}>{shown}</div>)}
         <PanelSectionRow>
-          <ActionButton onClick={() => { panel.dismissedError = job.error; setFailure(""); }}>Dismiss</ActionButton>
+          <ActionButton onClick={() => { panel.dismissedError = job.error; setFailure(""); rerender(n => n + 1); }}>Dismiss</ActionButton>
         </PanelSectionRow>
       </>}
     </PanelSection>

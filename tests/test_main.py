@@ -234,6 +234,39 @@ class Games(Base):
             self.assertFalse((await p.enable_game(70, "Game.exe", "dxgi", False, "Not In The List"))["ok"])
         self.run_async(flow())
 
+    def test_a_failed_switch_keeps_the_record_of_what_is_in_the_folder(self):
+        async def flow():
+            p = await self.start(setup=True)
+            self.assertTrue((await p.enable_game(70, "Game.exe", "dxgi", False, "God of War (2018)"))["ok"])
+
+            def offline():
+                raise reshade_release.ReleaseError("no connection")
+            p._ensure_autohdr = offline
+            self.assertFalse((await p.enable_game(70, "Game.exe", "dxgi", True, ""))["ok"])
+            entry = p.manifest.entries[70]
+            self.assertEqual((entry["autohdr"], entry["renodx"]), (False, "God of War (2018)"))
+            self.assertTrue(os.path.exists(os.path.join(self.game_dir, "renodx-godofwar.addon64")))
+        self.run_async(flow())
+
+    def test_a_refusal_is_logged_as_a_warning_and_a_failed_write_with_its_traceback(self):
+        logger = main.decky.logger
+        try:
+            raise reshade_install.InstallError("close the game first")
+        except Exception as e:
+            with self.assertLogs(logger, "WARNING") as logged:
+                main._log_failure("disable 7 failed", e)
+        self.assertEqual([(r.levelname, r.exc_info) for r in logged.records], [("WARNING", None)])
+        self.assertIn("close the game first", logged.output[0])
+        try:
+            try:
+                raise PermissionError("read-only")
+            except OSError as cause:
+                raise reshade_install.InstallError("could not change the game's Wine settings") from cause
+        except Exception as e:
+            with self.assertLogs(logger, "ERROR") as logged:
+                main._log_failure("disable 7 failed", e)
+        self.assertTrue(logged.records[0].exc_info)
+
     def test_a_renodx_download_does_not_hold_up_other_calls(self):
         async def flow():
             p = await self.start(setup=True)

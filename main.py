@@ -73,6 +73,15 @@ def _message(e):
     return str(e) if isinstance(e, EXPECTED) else f"Unexpected error ({type(e).__name__}). Details are in the Decky log."
 
 
+def _log_failure(what, e):
+    """From an except block: a refusal (an expected error of our own, with no error under it) as a warning; anything
+    else, a failed write included, with its traceback."""
+    if isinstance(e, EXPECTED) and e.__cause__ is None:
+        decky.logger.warning(f"{what}: {e}")
+    else:
+        decky.logger.exception(what)
+
+
 def _read_json(path):
     """One of the plugin's own JSON files, {} when it is missing or cannot be read (dk_fs recovers a damaged one)."""
     try:
@@ -184,7 +193,8 @@ class Plugin:
 
     def _match_renodx(self):
         mods = self.renodx.get("mods") or []
-        self.renodx_match = {g["appid"]: m for g in self.games if (m := reshade_renodx.match(g["name"], mods))}
+        tables = reshade_renodx.index(mods)
+        self.renodx_match = {g["appid"]: m for g in self.games if (m := reshade_renodx.match(g["name"], mods, tables))}
 
     def _mod(self, name):
         return next((m for m in self.renodx.get("mods") or [] if m["name"] == name), None)
@@ -338,7 +348,7 @@ class Plugin:
             decky.logger.info(f"job done: {label}")
             return dk_rpc.ok(self._state())
         except Exception as e:  # any failure must end the job, or the panel would wait for it forever
-            decky.logger.exception(f"job failed: {label}")
+            _log_failure(f"job failed: {label}", e)
             self.job = {"task": "", "error": "" if quiet else _message(e)}
             return dk_rpc.fail(_message(e), self._state())
 
@@ -589,9 +599,10 @@ class Plugin:
                 self.manifest.entries[appid].update(autohdr=bool(autohdr), renodx=renodx, renodx_file=renodx_file)
                 await asyncio.to_thread(self.manifest.save)
             except Exception as e:
-                decky.logger.exception(f"enable {appid} failed")
-                # stopped half way (files already in the folder): the record says which add-ons, as the page does
-                if appid in self.manifest.entries:
+                _log_failure(f"enable {appid} failed", e)
+                # stopped half way in enable (a new record, files already in the folder): it says which add-ons, as
+                # the page does; the old record, untouched or kept by a refused disable, still matches its files
+                if (now := self.manifest.entries.get(appid)) is not None and now is not entry:
                     self.manifest.entries[appid].update(autohdr=bool(autohdr), renodx=renodx, renodx_file=renodx_file)
                     try:
                         await asyncio.to_thread(self.manifest.save)
@@ -609,7 +620,7 @@ class Plugin:
             try:
                 kept = await asyncio.to_thread(reshade_install.disable, self.manifest, appid)
             except Exception as e:  # the game stays set up
-                decky.logger.exception(f"disable {appid} failed")
+                _log_failure(f"disable {appid} failed", e)
                 return dk_rpc.fail(_message(e))
         decky.logger.info(f"disable {appid}: kept={kept}")
         return dk_rpc.ok(kept=kept)

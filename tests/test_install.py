@@ -203,6 +203,24 @@ class UnrealEngineIni(unittest.TestCase):
         self.assertTrue(os.access(ini, os.W_OK))
         self.assertEqual(sorted(os.listdir(self.config)), ["Engine.ini"])
 
+    def test_a_moved_game_takes_its_engine_ini_record_along(self):
+        own = b"[SystemSettings]\r\nr.AllowHDR=0\r\n"
+        _file(os.path.join(self.config, "Engine.ini"), own)
+        self.enable()
+        # Steam's Move install folder: the game and its prefix go to another library
+        other = tempfile.mkdtemp()
+        moved, prefix = os.path.join(other, "common", "Satisfactory"), os.path.join(other, "compatdata", "526870")
+        for src, dst in ((self.install_dir, moved), (self.prefix, prefix)):
+            os.makedirs(os.path.dirname(dst))
+            os.rename(src, dst)
+        _file(os.path.join(prefix, "pfx", I.REGISTRY), b"")
+        self.assertEqual(len(I.follow_moved(self.manifest, [dict(self.game, install_dir=moved)], "/no-steam")), 1)
+        self.assertEqual(I.disable(self.manifest, 526870), [])
+        ini = os.path.join(prefix, os.path.relpath(self.config, self.prefix), "Engine.ini")
+        with open(ini, "rb") as f:
+            self.assertEqual(f.read(), own)
+        self.assertTrue(os.access(ini, os.W_OK))
+
     def test_a_utf16_engine_ini_stays_utf16(self):
         own = "﻿[Core.System]\r\nPaths=../../Spielä\r\n".encode("utf-16-le")
         ini = _file(os.path.join(self.config, "Engine.ini"), own)

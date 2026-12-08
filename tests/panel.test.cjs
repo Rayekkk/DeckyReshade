@@ -124,7 +124,7 @@ test('a dropdown menu outside the QAM: the panel comes back on the game page and
   h.respond('get_state', ok(state()));
   await settle();
   h.render();
-  h.respond('scan_games', ok(state()));
+  // back from a menu: no new library scan (only a new open of the QAM scans)
   h.respond('get_game', gameInfo({ ...two, enabled: false, api: null, renodx: { installed: '', auto: '', mod: null } }));
   await settle();
   tree = h.render();
@@ -141,7 +141,11 @@ test('a dropdown menu outside the QAM: the panel comes back on the game page and
   assert.equal(find(tree, 'DropdownItem', 'Graphics API').props.selectedOption, 'd3d11');
   // a menu left without a choice, then the QAM opened afresh: the main page again
   find(tree, 'DropdownItem', 'Graphics API').props.onMenuWillOpen(() => {});
-  await open(h, state());
+  h.remount();
+  h.respond('get_state', ok(state()));
+  await settle();
+  h.render();
+  assert.ok(!h.calls.slice(-2).some(c => c.name === 'scan_games'), 'back from a menu: no library scan');
   h.respond('get_game', gameInfo({ ...two, enabled: false, api: null, renodx: { installed: '', auto: '', mod: null } }));
   await settle();
   tree = h.render();

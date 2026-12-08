@@ -617,6 +617,12 @@ def follow_moved(manifest, games, steam_root):
                     wine["prefix"] = prefix
                 else:
                     del entry["wine"]
+            ini = entry.get("engine_ini")
+            marker = os.path.join("compatdata", str(appid), "")
+            if ini and not os.path.isfile(ini["path"]) and marker in ini["path"]:  # in the prefix that moved
+                prefix = wine_prefix(game, steam_root)
+                if prefix:
+                    ini["path"] = os.path.join(prefix, ini["path"].split(marker, 1)[1])
             manifest.save()
             changed.append(f"{entry['name']} moved to {entry['target_dir']}")
         elif not game and _gone(entry):

@@ -128,6 +128,13 @@ class Executables(unittest.TestCase):
         _write(path, b"\0" * ((1 << 22) - 4) + b"d3d9.dll")
         self.assertEqual(G._mentions(path, (b"d3d9.dll",)), {b"d3d9.dll"})
 
+    def test_mentions_stops_at_a_name_that_decides(self):
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "big.exe")
+        _write(path, b"d3d11.dll" + b"\0" * (1 << 22) + b"d3d9.dll")  # the second 4 MB chunk is never read
+        self.assertEqual(G._mentions(path, (b"d3d11.dll", b"d3d9.dll"), {b"d3d11.dll"}), {b"d3d11.dll"})
+        self.assertEqual(G._mentions(path, (b"d3d11.dll", b"d3d9.dll")), {b"d3d11.dll", b"d3d9.dll"})
+
     def test_inspect_prefers_the_real_game_binary(self):
         root = tempfile.mkdtemp()
         install = _app(root, 1, "Big Game", "BigGame")

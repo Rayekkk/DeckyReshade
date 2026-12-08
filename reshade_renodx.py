@@ -206,14 +206,23 @@ def fetch_list(cancel=None):
         raise RenoDXError(f"Could not load the RenoDX mod list: {e}.") from e
 
 
-def match(name, mods):
+def index(mods):
+    """The mods by key and by base_key, for match(): built once per list, not once per game."""
+    tables = ({}, {})
+    for m in mods:
+        for table, reduce in zip(tables, (key, base_key)):
+            if k := reduce(m["name"]):
+                table.setdefault(k, []).append(m)
+    return tables
+
+
+def match(name, mods, tables=None):
     """The mod for a game name: the same name first, then the same name without bracketed parts (which also finds the
     engine-wide entries); one that can be installed from here wins, so a game's own mod only on Nexus Mods, or one
-    superseded by an engine-wide mod, gives way to an engine-wide mod. None if none."""
+    superseded by an engine-wide mod, gives way to an engine-wide mod. None if none. tables: index(mods), if built."""
     found = []
-    for reduce in (key, base_key):
-        wanted = reduce(name)
-        found += [m for m in mods if wanted and reduce(m["name"]) == wanted and m not in found]
+    for table, reduce in zip(tables or index(mods), (key, base_key)):
+        found += [m for m in table.get(reduce(name), ()) if m not in found]
     return next((m for m in found if m["files"]), found[0] if found else None)
 
 

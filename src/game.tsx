@@ -56,8 +56,8 @@ const ModNote: FC<{ mod: RenodxMod }> = ({ mod }) => {
   );
 };
 
-// The installable RenoDX mods, for picking one by hand; loaded once per panel lifetime.
-let renodxMods: { name: string; status: string }[] | null = null;
+// The installable RenoDX mods, for picking one by hand; loaded again when the list is fetched again (`at`).
+let renodxMods: { at: number; mods: { name: string; status: string }[] } | null = null;
 
 // `fail` shows a refused change at the top of the page until the next action (UI.md §5).
 export const GamePage: FC<{ game: State["games"][number]; state: State; working: boolean; setBusy: (b: boolean) => void;
@@ -69,7 +69,7 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
     const [api, setApiRaw] = useState<string | null>(draft.api ?? null); // null: the detected one
     const setApi = (a: string | null) => { draft.api = a; setApiRaw(a); };
     const [renodx, setRenodx] = useState(""); // the mod chosen for this game, by name
-    const [mods, setMods] = useState(renodxMods);
+    const [mods, setMods] = useState(renodxMods?.mods ?? null);
     const [loading, setLoading] = useState(false);
     const [picks, setPicks] = useState(0);
     const choose = useRef<((c: Choice) => void) | null>(null);
@@ -104,9 +104,10 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
       choose.current(chosen.choice);
     }, [info, loading, picks]);
     useEffect(() => {
-      if (!renodxMods && state.renodx.count)
-        settle(getRenodxMods()).then(r => { if (r.mods) { renodxMods = r.mods; setMods(r.mods); } });
-    }, [state.renodx.count]);
+      const at = state.renodx.fetched_at;
+      if (state.renodx.count && renodxMods?.at !== at)
+        settle(getRenodxMods()).then(r => { if (r.mods) { renodxMods = { at, mods: r.mods }; setMods(r.mods); } });
+    }, [state.renodx.count, state.renodx.fetched_at]);
 
     // A spinner while loading; a failed read says why and offers Try again, a game that cannot be supported only
     // says why (UI.md §4).
