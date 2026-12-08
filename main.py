@@ -53,6 +53,7 @@ AUTOHDR_PACKAGE = "advancedautohdr-by-pumbo"  # the effect that turns SDR into H
 # Failures whose text is written for the user; anything else is shown by its type only (its text may hold a path).
 EXPECTED = (reshade_install.InstallError, reshade_release.ReleaseError, reshade_renodx.RenoDXError,
             reshade_shaders.ShaderError)
+dk_rpc.end_listener_at_eof(decky)  # else Decky 3.3.1 may SIGKILL a stop (DeckyKit DECKY-PITFALLS §1)
 _ready = asyncio.Event()
 rpc = dk_rpc.boundary(decky.logger, _ready)
 
