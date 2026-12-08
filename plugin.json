@@ -9,10 +9,11 @@
   "publish": {
     "tags": [
       "graphics",
-      "reshade",
-      "shaders"
+      "filters",
+      "effects",
+      "post-processing"
     ],
     "description": "Per-game ReShade for Steam and non-Steam games under Proton, with AutoHDR, RenoDX HDR mods, shader packages and automatic updates.",
-    "image": ""
+    "image": "https://raw.githubusercontent.com/Rayekkk/DeckyReshade/main/docs/logo.png"
   }
 }
