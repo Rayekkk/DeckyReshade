@@ -11,7 +11,7 @@
 
 **ReShade for Windows games on SteamOS, set up from Gaming Mode.** Turn on ReShade, AutoHDR or a RenoDX HDR mod per game. DeckyReshade finds the right files, downloads everything from its authors and can undo every change. No launch options needed.
 
-[Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · **[Full guide](docs/GUIDE.md)**
+[Features](#features) · [Requirements](#requirements) · [Compatibility](#compatibility) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · [Documentation](#documentation)
 
 </div>
 
@@ -30,13 +30,23 @@
 
 ## Features
 
-- **[ReShade per game](docs/GUIDE.md#games):** one switch. The executable and graphics API are read from the game, and you can change both.
-- **[RenoDX](docs/GUIDE.md#hdr-autohdr-and-renodx):** shows which of your games have an HDR mod, with its status and notes, and installs it.
-- **[AutoHDR](docs/GUIDE.md#hdr-autohdr-and-renodx):** HDR for SDR games on an HDR screen.
-- **[Shader packages](docs/GUIDE.md#shaders):** the same list as in ReShade's own installer, shared by all games.
-- **[ReShade updates](docs/GUIDE.md#reshade-version):** new versions reach every game by themselves, or you keep a fixed one.
-- **[Status and logs](docs/GUIDE.md#troubleshooting):** each game shows when ReShade last started and what failed.
-- **[Clean removal](docs/GUIDE.md#uninstalling):** only the plugin's own files are removed, and changed game files are put back.
+| Feature | What you can do |
+|---|---|
+| **[ReShade per game](docs/GUIDE.md#games)** | Turn ReShade on with one switch. The executable and graphics API are read from the game, and you can change both |
+| **[RenoDX](docs/GUIDE.md#hdr-autohdr-and-renodx)** | See which of your games have a RenoDX HDR mod, with its status and notes, and install it with one switch |
+| **[AutoHDR](docs/GUIDE.md#hdr-autohdr-and-renodx)** | Get HDR in SDR games on an HDR screen |
+| **[Shader packages](docs/GUIDE.md#shaders)** | Add packages from the same list as ReShade's own installer. All games share them |
+| **[ReShade updates](docs/GUIDE.md#reshade-version)** | Let new ReShade versions reach every game by themselves, or keep a fixed version |
+| **[Launch options](docs/GUIDE.md#launch-options)** | None needed. If a game still needs them, **Use launch options** gives each game a line to copy |
+| **[Status and logs](docs/GUIDE.md#troubleshooting)** | See when ReShade last started in each game and what failed, and save a report |
+| **[Clean removal](docs/GUIDE.md#uninstalling)** | Turn ReShade off and get the game's files back as they were |
+
+Everything is set up from the Quick Access Menu. ReShade, shaders and mods are downloaded on your device from their
+authors.
+
+**Safety:** every DLL and add-on placed in a game folder is checked by SHA-256, and a file of the same name that is not
+the plugin's stops the setup. Turning ReShade off puts back the game's files and Wine settings. The plugin never
+removes anything from games on its own, so turn ReShade off in all games before you uninstall it.
 
 > [!WARNING]
 > Files added to a game's folder can get you banned in games with anti-cheat. DeckyReshade shows a red warning on their pages.
@@ -52,6 +62,22 @@
 | **HDR** | For AutoHDR and RenoDX: an HDR screen, with HDR turned on in Steam's display settings |
 
 Not checked yet: DirectX 8, 9 and 10 games, non-Steam games, and how AutoHDR looks (I only confirmed in the logs that it turns HDR on).
+
+## Compatibility
+
+| Feature | DirectX 12 | DirectX 11 | DirectX 10 | DirectX 8, 9 | OpenGL | Vulkan |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| ReShade | ✅ | ✅ | ⚠️ ¹ | ⚠️ | ✅ ¹ | ❌ ² |
+| AutoHDR | ⚠️ | ✅ ³ | ⚠️ | ❌ | ❌ | ❌ |
+
+✅ supported · ⚠️ beta, not tested there · ➖ not needed there · ❌ not supported yet
+
+¹ Gets a Wine setting in the game's prefix instead of launch options; start the game once first.
+² Native Vulkan games and Vulkan modes. DirectX games work, even though Proton runs them on Vulkan.
+³ Confirmed in the logs that it turns HDR on; the picture has not been judged by eye yet.
+RenoDX is not in the table: it depends on the mod, not the API, so any game with a mod in the RenoDX list can use it.
+
+Every condition, model and check: [Compatibility in the guide](docs/GUIDE.md#what-works-and-what-does-not).
 
 ## Installation
 
@@ -99,6 +125,16 @@ The plugin is called **ReShade** in Decky's menu.
 | "AutoHDR could not switch … to HDR" | AutoHDR does not work with this game. Turn it off, or use a RenoDX mod if there is one |
 
 More answers are in the [full guide](docs/GUIDE.md#troubleshooting). Still stuck? Use **Troubleshooting → Save report to Downloads** and attach the file to a [new issue](https://github.com/Rayekkk/DeckyReshade/issues), with the name of the game.
+
+## Documentation
+
+- [Guide](docs/GUIDE.md): every page and option, [troubleshooting](docs/GUIDE.md#troubleshooting) and
+  [what was tested](docs/GUIDE.md#what-was-tested)
+- [HDR: AutoHDR and RenoDX](docs/GUIDE.md#hdr-autohdr-and-renodx) and [launch options](docs/GUIDE.md#launch-options)
+- [How it works](docs/GUIDE.md#how-it-works): downloads and checksums, the files placed next to a game, Wine
+  settings and Engine.ini
+- [Uninstalling and cleaning a game by hand](docs/GUIDE.md#uninstalling), [changelog](CHANGELOG.md)
+- [Building from source](docs/GUIDE.md#development)
 
 ## AI disclosure
 
