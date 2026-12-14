@@ -2,6 +2,13 @@
 
 All notable changes to DeckyReshade, newest first.
 
+## [2.0.0] - 2026-12-14
+
+### 🔧 Changed
+
+- **Plugin:** the backend is a native program instead of Python. Games set up, the downloaded ReShade, shaders and
+  RenoDX mods, the settings and every function in the panel stay as they were.
+
 ## [1.1.0] - 2026-12-08
 
 ### ✨ Added

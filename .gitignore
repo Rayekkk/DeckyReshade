@@ -30,3 +30,10 @@ Thumbs.db
 
 # Release zips and their .sha256 (scripts/package.mjs)
 artifacts/
+
+# The backend program, built by scripts/build-backend.sh
+bin/backend-*
+backend/target/
+
+# Cases of tests/diff, written by tests/diff/fixtures.py
+tests/diff/build/

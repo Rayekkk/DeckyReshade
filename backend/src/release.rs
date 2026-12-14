@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 Rayek
+
+//! ReShade itself, fetched from reshade.me on the device, and the shader compiler it needs under Proton
+//! (reshade_release.py).
+//!
+//! ReShade is not published on GitHub; its homepage links the current installer as
+//! /downloads/ReShade_Setup_<version>[_Addon].exe, and that link is the version check. The installer is a Windows
+//! program with a ZIP archive appended, which holds ReShade32.dll and ReShade64.dll. Each DLL is accepted only when
+//! its PE header says it is the 32- or 64-bit build its name claims.
+//!
+//! KNOWN lists the releases this plugin installs (one per minor version), each with the SHA-256 of both installers,
+//! checked on download. reshade.me publishes no checksums, so only these versions are ever installed: "latest" means
+//! the newest of them (FALLBACK). The homepage still tells when ReShade has a newer release, which the panel shows.
+//! Proton's own d3dcompiler_47 cannot compile ReShade's effects, so Microsoft's is used, from Mozilla's fxc2
+//! repository at a fixed commit, checked against its SHA-256. The AutoHDR add-on (EndlesslyFlowering, MIT) comes from
+//! its GitHub release, also pinned by SHA-256.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use dk::Error;
+use dk::net::{Cancel, NetError, Options};
+use regex::Regex;
+use serde_json::Value;
+
+use crate::games::machine_bits;
+use crate::py;
+
+const HOME_URL: &str = "https://reshade.me/";
+/// version -> SHA-256 of ReShade_Setup_<version>.exe and of ReShade_Setup_<version>_Addon.exe
+pub const KNOWN: [(&str, &str, &str); 6] = [
+    (
+        "6.8.0",
+        "207aea16205fbf952bc8fe1879966672454cf04002e7ad34237c7990a5b3c0b4",
+        "afe4c8f13048306307983b8b3d41d5bf00a86820440b0e57dea10950e1176445",
+    ),
+    (
+        "6.7.3",
+        "56791fd065358e899c581ebefe2ad871399b7c7ae83fb85e1154c08a75a44147",
+        "c78db69bd127e98054bd496fb422655f4a1cc664e28f8d12ce9835b2647bc571",
+    ),
+    (
+        "6.6.2",
+        "807e145eab98903b20f1fc743598a74e3a3be7394ab015b7f64231228168f04e",
+        "208d710e21e15cd871fe37256bf97aad587620b4602c389453b7e099b7ba3217",
+    ),
+    (
+        "6.5.1",
+        "c384e89427865e119db4daf18c2c225b951a4cd07dbff92b65caf68c2a95ace0",
+        "3be164186103dcf126af3d75d8efdf850c4ed9f88919505c16a52e6d0ef135a7",
+    ),
+    (
+        "6.4.1",
+        "0b974b8263b4a96276b83e86736729197eaa967ca7b3014b6dbc342f25be21ef",
+        "130800ad62ee9743f85f24542a7b97fd29b2c18d427f5ad3540cddfeb6ce6e62",
+    ),
+    (
+        "6.3.3",
+        "4ddbdc032a914b567dd8f8caa59a5b785c32b490c0ba3c5040f544824c980a6c",
+        "7999737f7bd01f0f380311ca4f48c5a3ddce046043b23481f9e0027c9f562b37",
+    ),
+];
+const FXC2: &str =
+    "https://raw.githubusercontent.com/mozilla/fxc2/9aba9b11079303d5577e0e3eb455f4d00f3b5946/dll/";
+const AUTOHDR_RELEASE: &str =
+    "https://github.com/EndlesslyFlowering/AutoHDR-ReShade/releases/download/2025.06.04/";
+
+/// A file pinned by size and SHA-256, for one bitness.
+struct Pinned {
+    bits: u32,
+    name: &'static str,
+    size: usize,
+    sha256: &'static str,
+}
+
+const COMPILERS: [Pinned; 2] = [
+    Pinned {
+        bits: 64,
+        name: "d3dcompiler_47.dll",
+        size: 4346120,
+        sha256: "4432bbd1a390874f3f0a503d45cc48d346abc3a8c0213c289f4b615bf0ee84f3",
+    },
+    Pinned {
+        bits: 32,
+        name: "d3dcompiler_47_32.dll",
+        size: 3657992,
+        sha256: "2ad0d4987fc4624566b190e747c9d95038443956ed816abfd1e2d389b5ec0851",
+    },
+];
+const AUTOHDR: [Pinned; 2] = [
+    Pinned {
+        bits: 64,
+        name: "AutoHDR.addon64",
+        size: 51200,
+        sha256: "e4fc8cb75e6ff5315179eff0cfdbd3386f333a2d2d4911ee199094c887ae8a10",
+    },
+    Pinned {
+        bits: 32,
+        name: "AutoHDR.addon32",
+        size: 44544,
+        sha256: "189f09998d7767cf164443f4e5e7bd3af3c16c412ffbfa90bc9e94dd4d559e54",
+    },
+];
+/// In Python's dict order: 64 first.
+const DLLS: [(u32, &str); 2] = [(64, "ReShade64.dll"), (32, "ReShade32.dll")];
+const MAX_PAGE: usize = 2 << 20;
+const MAX_SETUP: usize = 64 << 20;
+const MAX_DLL: u64 = 32 << 20;
+const RESHADE_HOSTS: &[&str] = &["reshade.me"];
+const COMPILER_HOSTS: &[&str] = &["raw.githubusercontent.com"];
+
+static LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"/downloads/ReShade_Setup_(\d{1,3}\.\d{1,3}\.\d{1,3})(?:_Addon)?\.exe").unwrap()
+});
+static BUILD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\d+\.\d+\.\d+(-addon)?(\.part)?$").unwrap());
+
+pub fn error(message: impl Into<String>) -> Error {
+    Error::new("ReleaseError", message)
+}
+
+/// `int(text)`: surrounding whitespace, a sign, single underscores between digits.
+fn py_int(text: &str) -> Option<i128> {
+    let text = py::strip(text);
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    if digits.is_empty()
+        || digits.starts_with('_')
+        || digits.ends_with('_')
+        || digits.contains("__")
+    {
+        return None;
+    }
+    let mut value: i128 = 0;
+    for c in digits.chars().filter(|c| *c != '_') {
+        value = value
+            .saturating_mul(10)
+            .saturating_add(i128::from(c.to_digit(10)?));
+    }
+    Some(if negative { -value } else { value })
+}
+
+/// `tuple(int(part) for part in version.split("."))`, with Python's errors for a value read from a file.
+pub fn version_tuple(version: &Value) -> Result<Vec<i128>, Error> {
+    let Value::String(version) = version else {
+        return Err(Error::new(
+            "AttributeError",
+            format!(
+                "'{}' object has no attribute 'split'",
+                py::type_name(version)
+            ),
+        ));
+    };
+    version
+        .split('.')
+        .map(|part| {
+            py_int(part).ok_or_else(|| {
+                Error::new(
+                    "ValueError",
+                    format!(
+                        "invalid literal for int() with base 10: {}",
+                        dk::json::py_repr(part)
+                    ),
+                )
+            })
+        })
+        .collect()
+}
+
+fn tuple(version: &str) -> Vec<i128> {
+    version_tuple(&Value::String(version.into())).unwrap_or_default()
+}
+
+/// The known versions, newest first.
+pub fn versions() -> Vec<&'static str> {
+    let mut list: Vec<&str> = KNOWN.iter().map(|k| k.0).collect();
+    list.sort_by_key(|v| std::cmp::Reverse(tuple(v)));
+    list
+}
+
+/// The newest version with known sums: what "latest" installs.
+pub fn fallback() -> &'static str {
+    versions()[0]
+}
+
+fn pinned_setup(version: &str, addon: bool) -> Option<&'static str> {
+    KNOWN
+        .iter()
+        .find(|k| k.0 == version)
+        .map(|k| if addon { k.2 } else { k.1 })
+}
+
+/// The newest version reshade.me links; `ReleaseError` when it cannot be told.
+pub async fn latest_version(cancel: &Cancel) -> Result<String, Error> {
+    let options = Options {
+        limit: MAX_PAGE,
+        cancel: Some(cancel.clone()),
+        ..Options::hosts(RESHADE_HOSTS)
+    };
+    let page = dk::net::get(HOME_URL, None, &options)
+        .await
+        .map_err(|e| error(format!("Could not check for a new ReShade: {e}.")))?;
+    let page = String::from_utf8_lossy(&page);
+    let mut best: Option<&str> = None;
+    for found in LINK.captures_iter(&page) {
+        let v = found.get(1).map_or("", |m| m.as_str());
+        if best.is_none_or(|b| tuple(v) > tuple(b)) {
+            best = Some(v);
+        }
+    }
+    best.map(str::to_owned)
+        .ok_or_else(|| error("reshade.me no longer shows a download link the plugin understands."))
+}
+
+/// Folder name of one ReShade build: '6.8.0' or '6.8.0-addon'.
+pub fn variant(version: &str, addon: bool) -> String {
+    match addon {
+        true => format!("{version}-addon"),
+        false => version.to_owned(),
+    }
+}
+
+pub fn dll_path(root: &Path, version: &str, addon: bool, bits: u32) -> PathBuf {
+    let name = DLLS.iter().find(|d| d.0 == bits).map_or("", |d| d.1);
+    root.join(variant(version, addon)).join(name)
+}
+
+pub fn is_complete(folder: &Path) -> bool {
+    DLLS.iter().all(|(_, name)| folder.join(name).is_file())
+}
+
+/// Bitness from a PE header held in memory, `None` when it is not one.
+fn machine(data: &[u8]) -> Option<u32> {
+    if data.get(..2) != Some(b"MZ") || data.len() < 64 {
+        return None;
+    }
+    let pe = u32::from_le_bytes(data[0x3C..0x40].try_into().ok()?) as usize;
+    if data.get(pe..pe + 4) != Some(b"PE\0\0") {
+        return None;
+    }
+    let raw = data.get(pe + 4..(pe + 6).min(data.len())).unwrap_or(&[]);
+    let mut bytes = [0u8; 2];
+    bytes[..raw.len()].copy_from_slice(raw);
+    machine_bits(u16::from_le_bytes(bytes))
+}
+
+/// Write ReShade32.dll and ReShade64.dll from an installer into folder.
+fn extract(setup: &Path, folder: &Path) -> Result<(), Error> {
+    let unreadable = || error("The download is not a ReShade installer this plugin can read.");
+    let file = std::fs::File::open(setup)?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|_| unreadable())?;
+    for (bits, name) in DLLS {
+        let mut member = archive.by_name(name).map_err(|_| unreadable())?;
+        if member.size() > MAX_DLL {
+            return Err(error(format!(
+                "{name} in the installer is larger than expected."
+            )));
+        }
+        let mut data = vec![];
+        member.read_to_end(&mut data).map_err(|_| unreadable())?;
+        if machine(&data) != Some(bits) {
+            return Err(error(format!(
+                "{name} in the installer is not a {bits}-bit Windows DLL."
+            )));
+        }
+        // synced: is_complete only sees that the file exists, so a DLL emptied by a power cut would stay
+        dk::fs::write_atomic(
+            &folder.join(name),
+            dk::fs::Content::Bytes(&data),
+            &Default::default(),
+        )?;
+    }
+    Ok(())
+}
+
+fn rmtree(path: &Path) {
+    let _ = std::fs::remove_dir_all(path);
+}
+
+/// Download one ReShade build into root/<variant>/ unless it is there already. Only versions in KNOWN: anything
+/// else could not be checked.
+pub async fn fetch(root: &Path, version: &str, addon: bool, cancel: &Cancel) -> Result<(), Error> {
+    let folder = root.join(variant(version, addon));
+    if is_complete(&folder) {
+        return Ok(());
+    }
+    let Some(pinned) = pinned_setup(version, addon) else {
+        return Err(error(format!(
+            "ReShade {version} has no known SHA-256 in this DeckyReshade version, so it is not installed; it comes \
+             with a plugin update."
+        )));
+    };
+    let mut part = folder.clone().into_os_string();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    rmtree(&part);
+    std::fs::create_dir_all(&part)?;
+    let result = async {
+        let setup = part.join("setup.exe");
+        let url = format!(
+            "https://reshade.me/downloads/ReShade_Setup_{version}{}.exe",
+            if addon { "_Addon" } else { "" }
+        );
+        let options = Options {
+            limit: MAX_SETUP,
+            deadline: dk::net::MAX_DEADLINE,
+            cancel: Some(cancel.clone()),
+            ..Options::hosts(RESHADE_HOSTS)
+        };
+        dk::net::download(&url, &setup, Some(pinned), &options, None)
+            .await
+            .map_err(|e| error(format!("ReShade {version} could not be downloaded: {e}.")))?;
+        let (setup_, part_) = (setup.clone(), part.clone());
+        tokio::task::spawn_blocking(move || extract(&setup_, &part_))
+            .await
+            .map_err(|e| Error::new("PanicException", e.to_string()))??;
+        std::fs::remove_file(&setup)?;
+        rmtree(&folder);
+        std::fs::rename(&part, &folder)?;
+        Ok::<(), Error>(())
+    }
+    .await;
+    rmtree(&part);
+    result.map_err(|e| match e.is_os() {
+        true => error(format!("ReShade could not be saved ({}).", e.shown())),
+        false => e,
+    })
+}
+
+pub fn compiler_path(root: &Path, bits: u32) -> PathBuf {
+    root.join(format!("d3dcompiler_47.{bits}.dll"))
+}
+
+pub fn autohdr_path(root: &Path, bits: u32) -> PathBuf {
+    root.join(format!("AutoHDR.addon{bits}"))
+}
+
+/// Download pinned files unless a matching copy is there; only verified files are kept.
+async fn fetch_pinned(
+    files: &[Pinned],
+    base: &str,
+    path_for: impl Fn(u32) -> PathBuf,
+    what: &str,
+    hosts: &[&str],
+    cancel: &Cancel,
+) -> Result<(), Error> {
+    for known in files {
+        let path = path_for(known.bits);
+        let size = std::fs::metadata(&path).map(|m| m.len()).ok();
+        if size == Some(known.size as u64)
+            && dk::fs::sha256_file(&path).is_ok_and(|s| s == known.sha256)
+        {
+            continue;
+        }
+        let options = Options {
+            limit: known.size,
+            cancel: Some(cancel.clone()),
+            ..Options::hosts(hosts)
+        };
+        let url = format!("{base}{}", known.name);
+        dk::net::download(&url, &path, Some(known.sha256), &options, None)
+            .await
+            .map_err(|e: NetError| error(format!("{what} could not be downloaded: {e}.")))?;
+    }
+    Ok(())
+}
+
+/// Microsoft's d3dcompiler_47 for both bitnesses.
+pub async fn fetch_compilers(root: &Path, cancel: &Cancel) -> Result<(), Error> {
+    fetch_pinned(
+        &COMPILERS,
+        FXC2,
+        |bits| compiler_path(root, bits),
+        "The shader compiler",
+        COMPILER_HOSTS,
+        cancel,
+    )
+    .await
+}
+
+/// The AutoHDR add-on for both bitnesses.
+pub async fn fetch_autohdr(root: &Path, cancel: &Cancel) -> Result<(), Error> {
+    fetch_pinned(
+        &AUTOHDR,
+        AUTOHDR_RELEASE,
+        |bits| autohdr_path(root, bits),
+        "The AutoHDR add-on",
+        dk::update::ASSET_HOSTS,
+        cancel,
+    )
+    .await
+}
+
+/// Remove ReShade builds other than the folder names in keep (each game holds its own copy).
+pub fn prune(root: &Path, keep: &str) {
+    let Ok(names) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in names.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if BUILD.is_match(name) && name != keep {
+            rmtree(&root.join(name));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn versions_read_as_in_python() {
+        assert_eq!(fallback(), "6.8.0");
+        assert_eq!(versions().last(), Some(&"6.3.3"));
+        assert_eq!(version_tuple(&json!(" 6.1_0.+2")).unwrap(), [6, 10, 2]);
+        assert_eq!(
+            version_tuple(&json!("6.x")).unwrap_err().name(),
+            "ValueError"
+        );
+        assert_eq!(
+            version_tuple(&json!(6)).unwrap_err().name(),
+            "AttributeError"
+        );
+        assert_eq!(variant("6.8.0", true), "6.8.0-addon");
+    }
+
+    #[test]
+    fn a_dll_is_one_of_its_claimed_bitness() {
+        let mut data = vec![0u8; 0x100];
+        data[..2].copy_from_slice(b"MZ");
+        data[0x3C] = 0x80;
+        data[0x80..0x84].copy_from_slice(b"PE\0\0");
+        data[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+        assert_eq!(machine(&data), Some(64));
+        data[0x84..0x86].copy_from_slice(&0x14Cu16.to_le_bytes());
+        assert_eq!(machine(&data), Some(32));
+        assert_eq!(machine(&data[..0x82]), None);
+        assert_eq!(machine(b"MZ"), None);
+    }
+}

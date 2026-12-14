@@ -1,0 +1,57 @@
+# Backend comparison with DeckyReshade 1.1.0
+
+Each case gives the Python backend of 1.1.0 and the Rust backend the same calls in the same sandbox and compares
+their answers, the files they write (bytes and modes, the game folders and Wine prefixes included) and the programs
+they run (none). Run in WSL or Linux, Python 3.14, with DeckyReloaded's `tests/compat/diff.py`, from a checkout on a
+Linux file system (a Windows drive under WSL keeps no file modes):
+
+```sh
+git archive 1.1.0 | tar -x -C ~/reshade-1.1.0   # the version in plugin.json set to the Rust build's (2.0.0)
+python3.14 tests/diff/fixtures.py               # writes the cases into tests/diff/build/
+python3.14 diff.py tests/diff/build/main.json --python ~/reshade-1.1.0 --rust bin/backend-x86_64
+```
+
+`fixtures.py` is where the cases are written down. Game records and ReShade.ini name absolute paths, so the cases
+name diff.py's sandbox for the user who runs `fixtures.py` (`/tmp/drl-diff-<uid>`). diff.py gives the Rust side only
+its program, so the case points `DECKY_PLUGIN_DIR` at a copy of `plugin.json` in the sandbox's home. The real shader
+compilers and AutoHDR add-on (checked by their SHA-256) and the RenoDX wiki's list are downloaded once into
+`~/.cache/deckyreshade-diff`; the ReShade DLLs of the offline cases are stand-ins (only their presence is checked).
+
+- `main`: a library with Direct3D 9/11/12, OpenGL and Vulkan games, a Unity game, an Unreal game, a native game, a
+  shortcut, Steam's tools and a manifest that leads out of the library; every method with missing, extra and
+  wrong arguments, every refusal, games turned on (AutoHDR, the Wine setting, a game's own Wine setting left alone,
+  a game's own DLL, compiler and ReShade.ini set aside), turned on again unchanged and with another API, the version
+  and settings switched, launch options instead of Wine, sessions judged (missed twice), logs, Remove downloaded
+  files refused, every game turned off (the folders and prefixes end as they started), unload.
+- `enabled`: the same games turned on and left so: the files in the game folders and prefixes are compared. The
+  record of games set up holds the time each was turned on, so there files are compared by their text with that
+  time left out.
+- `damaged`: a damaged record of games set up without a good copy (every change refused), damaged settings, a
+  damaged shader index, a RenoDX list with a link from an unknown host, no ReShade yet.
+- `recovered`: the record comes back from its last good copy; a DLL the user swapped in since stays when the game is
+  turned off; a game that is gone.
+- `network`: real downloads from the same sources as 1.1.0 (needs the network; each side downloads everything):
+  ReShade from reshade.me (both builds and an older version), the compilers, AutoHDR, ReShade's shader list and
+  packages (installed, removed, updated), the RenoDX list and two RenoDX add-ons (one through GitHub's API, one
+  for an Unreal game whose Engine.ini is changed and put back), the version check and the plugin's own update check.
+
+Left out of the comparison: the plugin's own log (its lines and file differ: `plugin` in `get_logs` and the
+report), `enabled_at`, the time in a Wine setting's section, the name of a `.corrupt-*` copy, and in `network` the
+times of the checks (`checked_at`, `fetched_at`). In `network` the only difference left is `renodx.json` (and its
+last-good copy), whose `fetched_at` is a time; its mods were compared once by hand and are the same (1086 of them).
+`save_report` is not in a case: the report holds the plugin's log and the time.
+
+Known differences from 1.1.0, not in the cases:
+
+- An executable whose path is not UTF-8 is not offered (JSON cannot carry its name); 1.1.0 offered it with
+  `\udcXX` escapes and then failed to save the game when it was turned on.
+- An app manifest whose appid has non-ASCII digits is skipped (1.1.0 read them as digits).
+- A `shortcuts.vdf` nested more than 900 levels deep is skipped (1.1.0 failed the library scan with RecursionError);
+  a shortcut entry that is not a map is skipped (1.1.0 failed the scan).
+- The RenoDX wiki: a section of engine mods starting with `[` is read (1.1.0 failed the list with IndexError);
+  a damaged `renodx.json` with fields of the wrong type is read as far as it can be.
+- GitHub's answer with `assets` that is not a list gives "not found" instead of an unexpected error.
+- ReShade's package list: corner cases of Python's `configparser` with Unicode white space and of `urlsplit` with
+  broken IPv6 hosts.
+- Downloads check TLS against Mozilla's root certificates instead of the system's.
+- An unexpected error is named `PanicException` (a bug in the Rust code) instead of Python's own exception class.

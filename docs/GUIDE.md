@@ -252,21 +252,24 @@ row gets a notification, and so, once, does a game where the AutoHDR add-on left
 
 ## Development
 
-Requires Node.js 24 and Python 3.14 (the version Decky Loader 3.3.1 and SteamOS use).
+Requires Node.js 24, Rust through rustup (the toolchain and the musl target are pinned in
+`backend/rust-toolchain.toml`) and Python 3.14. The backend tests for Linux run in WSL on Windows.
 
 ```bash
 npm ci --ignore-scripts --no-audit --no-fund
 npm run check          # everything below in one go
 npm run typecheck      # frontend types
-npm run test:backend   # Python backend tests
+npm run test:backend   # the panel calls only methods the backend has
+npm run test:rust      # backend: format, clippy, tests (Windows and Linux), cargo deny
 npm run test:frontend  # panel tests (navigation, game page switches)
-npm run build          # compile the frontend and check the bundle
+npm run build          # the frontend and the backend (bin/backend-x86_64)
 npm run package        # create artifacts/DeckyReshade-<version>.zip and its .sha256
 ```
 
 Install the result through Decky's **Install Plugin from ZIP**. GitHub Actions runs the backend tests on Linux and
 Windows and checks the frontend and the built ZIP, which must not contain any DLL, EXE or add-on. Steam, Decky and
-the download servers are mocked in the tests; game sessions still need testing on a handheld.
+the download servers are mocked in the tests; game sessions still need testing on a handheld. `tests/diff/` compares
+the backend with the Python one of 1.1.0.
 
 ## Credits
 

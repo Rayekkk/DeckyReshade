@@ -1,9 +1,15 @@
 DeckyReshade
 Copyright (c) 2026 Rayek
 
-The plugin code (main.py, reshade_*.py, src/, scripts/) is licensed under the BSD 3-Clause License, see LICENSE.
+The plugin code (backend/ except backend/drl-plugin, reshade_install.py, src/, scripts/) is licensed under the BSD
+3-Clause License, see LICENSE. main.py and backend/drl-plugin are the drl-plugin crate of DeckyReloaded (Copyright (c)
+2026 DeckyReloaded contributors), licensed under MIT OR Apache-2.0; its licence texts are in
+third_party/rust/THIRD-PARTY-LICENSES.txt.
 
 third_party/decky-api contains the licence and source of @decky/api, which is compiled into dist/index.js.
+
+The backend program (bin/backend-x86_64) is built from backend/ and statically links Rust crates, the Rust standard
+library and musl; their licences are in third_party/rust/THIRD-PARTY-LICENSES.txt.
 
 This package does NOT contain ReShade, any shader or any Microsoft file. They are downloaded by the user, on their
 device:
