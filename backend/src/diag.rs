@@ -115,7 +115,7 @@ pub fn plugin_log_path() -> PathBuf {
             return path;
         }
     }
-    let Ok(list) = std::fs::read_dir(drl_plugin::log_dir()) else {
+    let Ok(list) = std::fs::read_dir(drl_plugin::log_dir().unwrap_or_default()) else {
         return PathBuf::new();
     };
     let mut newest: Option<(f64, PathBuf)> = None;
