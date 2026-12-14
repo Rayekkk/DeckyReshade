@@ -564,13 +564,20 @@ pub async fn download(
     let (address, size, sha256) = asset(&found, cancel).await?;
     std::fs::create_dir_all(folder)?;
     let path = folder.join(&found.3);
-    // already the newest snapshot (an engine-wide mod is shared by many games): no second download
-    if dk::fs::sha256_file(&path).is_ok_and(|s| s == sha256)
-        && pe_info(&path).map(|i| i.bits) == Some(bits)
-    {
+    // already the newest snapshot (an engine-wide mod is shared by many games): no second download; hashed off the
+    // thread that answers the panel
+    let (cached, want) = (path.clone(), sha256.clone());
+    let current = tokio::task::spawn_blocking(move || {
+        dk::fs::sha256_file(&cached).is_ok_and(|s| s == want)
+            && pe_info(&cached).map(|i| i.bits) == Some(bits)
+    })
+    .await
+    .map_err(|e| Error::new("PanicException", e.to_string()))?;
+    if current {
         return Ok(path);
     }
-    let new = folder.join(format!("{}.new", found.3)); // a failed update keeps the copy that worked
+    // a failed update keeps the copy that worked; a name of its own, as games sharing the mod may fetch it at once
+    let new = folder.join(format!("{}.{}.new", found.3, dk::fs::token(6)));
     let options = Options {
         limit: size as usize,
         deadline: dk::net::MAX_DEADLINE,

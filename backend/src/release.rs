@@ -351,10 +351,14 @@ async fn fetch_pinned(
 ) -> Result<(), Error> {
     for known in files {
         let path = path_for(known.bits);
-        let size = std::fs::metadata(&path).map(|m| m.len()).ok();
-        if size == Some(known.size as u64)
-            && dk::fs::sha256_file(&path).is_ok_and(|s| s == known.sha256)
-        {
+        let (kept, size, sha256) = (path.clone(), known.size as u64, known.sha256);
+        let current = tokio::task::spawn_blocking(move || {
+            std::fs::metadata(&kept).map(|m| m.len()).ok() == Some(size)
+                && dk::fs::sha256_file(&kept).is_ok_and(|s| s == sha256)
+        })
+        .await
+        .map_err(|e| Error::new("PanicException", e.to_string()))?;
+        if current {
             continue;
         }
         let options = Options {

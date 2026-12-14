@@ -9,6 +9,11 @@ All notable changes to DeckyReshade, newest first.
 - **Plugin:** the backend is a native program instead of Python. Games set up, the downloaded ReShade, shaders and
   RenoDX mods, the settings and every function in the panel stay as they were.
 
+### 🐛 Fixed
+
+- **Games:** two games that share an engine-wide RenoDX mod can be turned on at the same time; one of them could fail
+  while both downloaded the mod.
+
 ## [1.1.0] - 2026-12-08
 
 ### ✨ Added

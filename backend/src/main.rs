@@ -238,7 +238,6 @@ impl Reshade {
             &paths.home,
         );
         config.package_name = Some("deckyreshade".into());
-        config.required.push("reshade_install.py".into());
         config.max_expanded = 64 << 20;
         config.max_members = 512;
         Self {
@@ -1704,8 +1703,8 @@ impl Reshade {
     /// The caller holds `lock`; the others read the list as it was until this ends, also when it fails.
     async fn change<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&mut Manifest) -> T + Send + 'static,
-    ) -> T {
+        work: impl FnOnce(&mut Manifest) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
         let mut manifest = self.manifest.borrow().clone();
         let done = tokio::task::spawn_blocking(move || {
             let result = work(&mut manifest);
@@ -1717,8 +1716,8 @@ impl Reshade {
                 *self.manifest.borrow_mut() = manifest;
                 result
             }
-            // the RPC boundary answers a panic as an unexpected error
-            Err(e) => std::panic::resume_unwind(e.into_panic()),
+            // an unexpected error that still ends the job, as Python's `_job` catching every Exception
+            Err(e) => Err(Error::new("PanicException", e.to_string())),
         }
     }
 
