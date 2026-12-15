@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 // The pages behind the main list: shaders, ReShade version, troubleshooting (About is DeckyKit's about.tsx).
@@ -8,9 +9,9 @@ import {
   checkReshade, getLogs, loadPackages, refreshRenodx, removeData, saveReport, setPackage, setSetting, setVersion, State,
   updateReshade, updateShaders,
 } from "./api";
-import { settle } from "./result";
+import { settle } from "@rayek/deckykit/frontend/result";
 import { ago, keepPage, NAME, okText, runLater, showText, versionLabel, warnText } from "./shared";
-import { ActionButton, confirmAction, infoRow, notify } from "./ui";
+import { ActionButton, confirmAction, infoRow, notify } from "@rayek/deckykit/frontend/ui";
 import { resetWizard, Run } from "./wizard";
 
 export const ShadersPage: FC<{ state: State; working: boolean; run: Run }> = ({ state, working, run }) => {

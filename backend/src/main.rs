@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 //! DeckyReshade - ReShade for Steam and non-Steam games under Proton, set up from Gaming Mode.
@@ -26,10 +27,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use dk::net::Cancel;
+use dk::plugin::{Plugin, error, info, warn};
 use dk::rpc::{Boundary, Methods, Ready, fail, ok, with};
 use dk::update::{Config, Updates};
 use dk::{Error, json};
-use drl_plugin::{Plugin, error, info, warn};
 use serde_json::{Map, Value};
 
 use games::Game;
@@ -2074,10 +2075,10 @@ fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
 
 fn main() {
     let paths = Paths {
-        home: drl_plugin::user_home().unwrap_or_default(),
-        plugin_dir: drl_plugin::plugin_dir().unwrap_or_default(),
-        settings_dir: drl_plugin::settings_dir().unwrap_or_default(),
-        data_dir: drl_plugin::runtime_dir().unwrap_or_default(),
+        home: dk::plugin::user_home().unwrap_or_default(),
+        plugin_dir: dk::plugin::plugin_dir().unwrap_or_default(),
+        settings_dir: dk::plugin::settings_dir().unwrap_or_default(),
+        data_dir: dk::plugin::runtime_dir().unwrap_or_default(),
     };
     plugin(Rc::new(Reshade::new(paths)), Ready::new()).run()
 }

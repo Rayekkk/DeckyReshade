@@ -1,17 +1,18 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 // The panel: the setup wizard until ReShade is in place, then a main list of pages (UI.md §1 level B), About last.
 import { definePlugin, useQuickAccessVisible } from "@decky/api";
 import { Field, PanelSection, PanelSectionRow, Router, Spinner, staticClasses } from "@decky/ui";
 import { FC, ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection, UpdateBanner } from "./about";
+import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection, UpdateBanner } from "@rayek/deckykit/frontend/about";
 import { API_LABEL, checkForUpdates, Enabled, getState, performUpdate, scanGames, sessionEnded, sessionStarted, State } from "./api";
 import { GamePage } from "./game";
 import { ReshadePage, ShadersPage, TroubleshootingPage } from "./pages";
-import { settle } from "./result";
+import { settle } from "@rayek/deckykit/frontend/result";
 import { applyGame, errorStyle, ICONS, muted, NAME, panel, takeResume, warnText } from "./shared";
-import { ActionButton, infoRow, notify, PageHeader, PageShell, SectionLink, statusPlaceholder } from "./ui";
+import { ActionButton, infoRow, notify, PageHeader, PageShell, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { inWizard, Run, Wizard } from "./wizard";
 
 type Page = "games" | "game" | "shaders" | "reshade" | "troubleshooting" | "about";
@@ -234,7 +235,7 @@ const Content: FC = () => {
   return (
     <PageShell onBack={() => goBack(null)}>
       <PageHeader title="About" back="ReShade" onBack={() => goBack(null)} focus={visible} />
-      <AboutPage name={NAME} version={state.version} license="BSD-3-Clause"
+      <AboutPage name={NAME} version={state.version} license="GPL-3.0-or-later"
         description="ReShade for Steam and non-Steam games under Proton, set up from Gaming Mode."
         notes="Copyright (c) 2026 Rayek. Dependency notices are included in the plugin package."
         credits={[["Downloaded on your device", "ReShade by crosire (reshade.me); AutoHDR add-on by EndlesslyFlowering; " +

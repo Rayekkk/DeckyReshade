@@ -1,13 +1,14 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 // The first-run wizard: build, version, AutoHDR, one download, then how to use it.
 import { DropdownItem, PanelSection, PanelSectionRow, Spinner, ToggleField } from "@decky/ui";
 import { FC, useEffect, useState } from "react";
 import { setup, State } from "./api";
-import { Result } from "./result";
+import { Result } from "@rayek/deckykit/frontend/result";
 import { errorStyle, versionLabel } from "./shared";
-import { ActionButton, infoRow } from "./ui";
+import { ActionButton, infoRow } from "@rayek/deckykit/frontend/ui";
 
 export type Run = (call: () => Promise<Result<State>>) => Promise<Result<State>>;
 

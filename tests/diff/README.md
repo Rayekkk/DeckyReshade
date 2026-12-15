@@ -2,13 +2,14 @@
 
 Each case gives the Python backend of 1.1.0 and the Rust backend the same calls in the same sandbox and compares
 their answers, the files they write (bytes and modes, the game folders and Wine prefixes included) and the programs
-they run (none). Run in WSL or Linux, Python 3.14, with DeckyReloaded's `tests/compat/diff.py`, from a checkout on a
+they run (none). Run in WSL or Linux, Python 3.14, with `tools/compare/diff.py` of a
+DeckyKit-RS checkout next to this repository, from a checkout on a
 Linux file system (a Windows drive under WSL keeps no file modes):
 
 ```sh
 git archive 1.1.0 | tar -x -C ~/reshade-1.1.0   # the version in plugin.json set to the Rust build's (2.0.0)
 python3.14 tests/diff/fixtures.py               # writes the cases into tests/diff/build/
-python3.14 diff.py tests/diff/build/main.json --python ~/reshade-1.1.0 --rust bin/backend-x86_64
+python3.14 ../DeckyKit-RS/tools/compare/diff.py tests/diff/build/main.json --python ~/reshade-1.1.0 --rust bin/backend-x86_64
 ```
 
 `fixtures.py` is where the cases are written down. Game records and ReShade.ini name absolute paths, so the cases

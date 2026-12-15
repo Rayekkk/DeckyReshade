@@ -259,12 +259,20 @@ Requires Node.js 24, Rust through rustup (the toolchain and the musl target are 
 npm ci --ignore-scripts --no-audit --no-fund
 npm run check          # everything below in one go
 npm run typecheck      # frontend types
+npm run test:copies    # the files copied from DeckyKit-RS are its own
 npm run test:backend   # the panel calls only methods the backend has
 npm run test:rust      # backend: format, clippy, tests (Windows and Linux), cargo deny
 npm run test:frontend  # panel tests (navigation, game page switches)
 npm run build          # the frontend and the backend (bin/backend-x86_64)
 npm run package        # create artifacts/DeckyReshade-<version>.zip and its .sha256
 ```
+
+The code shared with my other Decky plugins comes from [DeckyKit-RS](https://github.com/Rayekkk/DeckyKit-RS) at one
+tag, named in `package.json`, `backend/Cargo.toml` and `.github/workflows/`. `main.py`, `rollup.config.js` and a few
+files in `backend/` and `tests/` are its copies.
+
+A release: commit, run `npm run check`, then tag the commit with the version and push the tag. CI makes a draft release
+with the ZIP and its `.sha256`; I publish it after testing that ZIP on a device.
 
 Install the result through Decky's **Install Plugin from ZIP**. GitHub Actions runs the backend tests on Linux and
 Windows and checks the frontend and the built ZIP, which must not contain any DLL, EXE or add-on. Steam, Decky and

@@ -1,10 +1,15 @@
 DeckyReshade
 Copyright (c) 2026 Rayek
 
-The plugin code (backend/ except backend/drl-plugin, reshade_install.py, src/, scripts/) is licensed under the BSD
-3-Clause License, see LICENSE. main.py and backend/drl-plugin are the drl-plugin crate of DeckyReloaded (Copyright (c)
-2026 DeckyReloaded contributors), licensed under MIT OR Apache-2.0; its licence texts are in
-third_party/rust/THIRD-PARTY-LICENSES.txt.
+DeckyReshade is licensed under the GNU General Public License, version 3 or (at your option) any later version, see LICENSE, with
+the additional terms in ADDITIONAL-TERMS.md. Versions up to 1.1.0 stay under the BSD 3-Clause License they were released
+with. The source of every release, including that of the programs in bin/, is at its tag in
+https://github.com/Rayekkk/DeckyReshade.
+
+main.py is the shim of DeckyKit-RS (https://github.com/Rayekkk/DeckyKit-RS, GPL-3.0-or-later), a modified version of
+DeckyReloaded's (Copyright (c) 2026 DeckyReloaded contributors, MIT OR Apache-2.0). The backend program links DeckyKit-RS's
+crates deckykit and dk-plugin; their licences, and the MIT and Apache-2.0 texts of the code dk-plugin was forked from, are
+in third_party/rust/THIRD-PARTY-LICENSES.txt.
 
 third_party/decky-api contains the licence and source of @decky/api, which is compiled into dist/index.js.
 
@@ -21,3 +26,18 @@ device:
     (EffectPackages.ini in crosire/reshade-shaders), each under its own licence.
 
 This project is not affiliated with or endorsed by ReShade, crosire, Microsoft or Valve.
+
+Artwork
+
+The logo, icon and banner images listed here are not covered by the GNU General Public License:
+Copyright (c) 2026 Rayek. All rights reserved.
+
+  docs/banner.png
+  docs/logo.png
+
+You may copy and redistribute them unchanged together with unmodified versions of DeckyReshade, including builds made from
+its unmodified source, and show them to refer to DeckyReshade, for example in an article or a plugin store. A modified
+version must use its own artwork: replace these files before you distribute it. A fork on GitHub may keep them while it is
+used only to prepare changes for this repository.
+
+Screenshots may show the Steam interface and game artwork, which belong to their owners.

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 //! What the panel shows when something does not work: ReShade's own log per game, the plugin's log, and a report
@@ -115,7 +116,7 @@ pub fn plugin_log_path() -> PathBuf {
             return path;
         }
     }
-    let Ok(list) = std::fs::read_dir(drl_plugin::log_dir().unwrap_or_default()) else {
+    let Ok(list) = std::fs::read_dir(dk::plugin::log_dir().unwrap_or_default()) else {
         return PathBuf::new();
     };
     let mut newest: Option<(f64, PathBuf)> = None;

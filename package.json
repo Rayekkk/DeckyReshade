@@ -7,21 +7,23 @@
   },
   "description": "Per-game ReShade for Steam and non-Steam games under Proton, with AutoHDR, RenoDX HDR mods, shader packages and automatic updates.",
   "author": "Rayek",
-  "license": "BSD-3-Clause",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "build": "rollup -c && node scripts/check-build.mjs && bash scripts/build-backend.sh",
+    "build": "rollup -c && node node_modules/@rayek/deckykit/build/check-build.mjs && bash node_modules/@rayek/deckykit/build/build-backend.sh",
     "watch": "rollup -c -w",
     "typecheck": "tsc --noEmit",
-    "package": "node scripts/package.mjs",
+    "package": "node node_modules/@rayek/deckykit/build/package.mjs",
     "test:backend": "python -W error -m unittest discover -s tests -p \"test_*.py\"",
-    "test:rust": "bash scripts/check-rust.sh",
     "test:frontend": "node --test \"tests/*.test.cjs\"",
-    "check": "npm run typecheck && npm run test:backend && npm run test:rust && npm run test:frontend && npm run build && npm run package"
+    "test:rust": "bash node_modules/@rayek/deckykit/build/check-rust.sh",
+    "test:copies": "node node_modules/@rayek/deckykit/build/check-copies.mjs",
+    "check": "npm run typecheck && npm run test:copies && npm run test:backend && npm run test:rust && npm run test:frontend && npm run build && npm run package"
   },
   "devDependencies": {
     "@decky/api": "^1.2.0",
     "@decky/ui": "^5.0.4",
+    "@rayek/deckykit": "github:Rayekkk/DeckyKit-RS#v0.3.0",
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-typescript": "^12.3.1",
     "@types/react": "^19.3.3",
@@ -40,6 +42,7 @@
       "docs/GUIDE.md",
       "CHANGELOG.md",
       "LICENSE",
+      "ADDITIONAL-TERMS.md",
       "NOTICE",
       "dist",
       "bin/backend-x86_64"
@@ -50,7 +53,9 @@
       "\\.addon(32|64)?$"
     ],
     "folder": "DeckyReshade",
-    "python": ["3.14"],
+    "python": [
+      "3.14"
+    ],
     "flags": []
   }
 }

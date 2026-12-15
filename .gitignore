@@ -28,10 +28,10 @@ tests/_settings/
 Thumbs.db
 
 
-# Release zips and their .sha256 (scripts/package.mjs)
+# Release zips and their .sha256 (npm run package)
 artifacts/
 
-# The backend program, built by scripts/build-backend.sh
+# The backend program, built by npm run build
 bin/backend-*
 backend/target/
 

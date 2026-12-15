@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 // One game: ReShade on or off, AutoHDR, a RenoDX mod, the executable and graphics API, ReShade's log.
@@ -8,11 +9,11 @@ import {
   API_LABEL, APIS, DXGI_APIS, GameInfo, getGame, getLogs, getRenodxMods, LogSummary, RENODX_STATUS, RenodxMod, renodxBadge,
   State,
 } from "./api";
-import { settle } from "./result";
+import { settle } from "@rayek/deckykit/frontend/result";
 import {
   ago, applyGame, Choice, copyLaunchOptions, errorStyle, keepPage, muted, NAME, okText, panel, pick, showText, warnText,
 } from "./shared";
-import { ActionButton, colors, notify, statusPlaceholder } from "./ui";
+import { ActionButton, colors, notify, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 
 const ANTICHEAT_WARNING = "Anti-cheat detected: ReShade in online games can get you kicked or banned. " +
   "Turning it on is at your own risk.";

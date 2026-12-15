@@ -1,11 +1,12 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 // The backend's answers and calls. Every call answers { ok, error?, state?, ... } (DeckyKit D2); callers go
 // through settle() so a dead backend is an answer too, never a rejected promise.
 import { callable } from "@decky/api";
-import { UpdateCheck, UpdateDownload } from "./about";
-import { Result } from "./result";
+import { UpdateCheck, UpdateDownload } from "@rayek/deckykit/frontend/about";
+import { Result } from "@rayek/deckykit/frontend/result";
 
 export const APIS = ["dxgi", "d3d9", "d3d10", "d3d11", "d3d12", "opengl32", "dinput8"] as const;
 export const DXGI_APIS: readonly string[] = ["dxgi", "d3d10", "d3d11", "d3d12"];
