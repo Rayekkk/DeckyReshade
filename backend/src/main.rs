@@ -217,6 +217,8 @@ struct Reshade {
     /// appid -> session start (epoch s)
     sessions: RefCell<HashMap<String, f64>>,
     job: RefCell<(String, String)>,
+    /// what a job that worked still has to say; shown like its error
+    note: RefCell<String>,
     /// the shader package list, loaded when needed
     packages: RefCell<Option<Vec<Value>>>,
     lock: tokio::sync::Mutex<()>,
@@ -251,6 +253,7 @@ impl Reshade {
             scanned: Cell::new(false),
             sessions: RefCell::default(),
             job: RefCell::default(),
+            note: RefCell::default(),
             packages: RefCell::default(),
             lock: tokio::sync::Mutex::new(()),
             settings_lock: tokio::sync::Mutex::new(()),
@@ -303,7 +306,30 @@ impl Reshade {
             self.renodx_root(),
             self.paths.settings_dir.clone(),
         ] {
-            std::fs::create_dir_all(path)?;
+            // a full disk must not stop the start: games are still listed and can be turned off
+            if let Err(e) = std::fs::create_dir_all(&path) {
+                error!("{}: {e}", path.display());
+            }
+            if let Err(e) = dk::fs::sweep_temp(&path) {
+                warn!("leftover temp files: {e}");
+            }
+        }
+        // downloads cut off before they were unpacked or checked
+        for root in [self.reshade_root(), self.shaders_root(), self.renodx_root()] {
+            for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let folder = entry.file_type().is_ok_and(|t| t.is_dir());
+                let _ = match () {
+                    () if folder && name.ends_with(".part") => {
+                        std::fs::remove_dir_all(entry.path())
+                    }
+                    () if !folder && name.ends_with(".new") => std::fs::remove_file(entry.path()),
+                    () => Ok(()),
+                };
+            }
+        }
+        for name in install::finish(&mut self.manifest.borrow_mut()) {
+            info!("{name}: turning ReShade on or off was cut off; it is off now");
         }
         *self.settings.borrow_mut() = load_settings(&self.settings_path());
         *self.release.borrow_mut() = read_json(&self.release_path());
@@ -721,6 +747,7 @@ impl Reshade {
             ));
         }
         *self.job.borrow_mut() = (label.to_owned(), String::new());
+        self.note.take();
         info!("job started: {label}");
         let result = {
             let _lock = self.lock.lock().await;
@@ -728,7 +755,7 @@ impl Reshade {
         };
         match result {
             Ok(()) => {
-                *self.job.borrow_mut() = (String::new(), String::new());
+                *self.job.borrow_mut() = (String::new(), self.note.take());
                 info!("job done: {label}");
                 Ok(ok(Some(self.state()?)))
             }
@@ -792,9 +819,9 @@ impl Reshade {
         release::fetch(&root, version, addon, &self.cancel).await?;
         release::fetch_compilers(&root, &self.cancel).await?;
         let (renodx_root, owned) = (self.renodx_root(), version.to_owned());
-        let refreshed = self
+        let (refreshed, failed) = self
             .change(move |m| {
-                install::refresh(m, |e| {
+                Ok(install::refresh(m, |e| {
                     let api = e.get("api").and_then(Value::as_str).unwrap_or("");
                     let bits = e.get("bits").cloned().unwrap_or(Value::Null);
                     let file = e
@@ -810,7 +837,7 @@ impl Reshade {
                         file,
                         (owned.clone(), addon),
                     )
-                })
+                }))
             })
             .await?;
         {
@@ -822,6 +849,12 @@ impl Reshade {
         let kept = release::variant(version, addon);
         release::prune(&self.reshade_root(), &kept);
         info!("ReShade {kept} in use, {refreshed} game(s) updated");
+        if !failed.is_empty() {
+            *self.note.borrow_mut() = format!(
+                "ReShade {version} is in use, but these games still have the old one: {}. Turn ReShade off and on again there.",
+                failed.join(", ")
+            );
+        }
         Ok(())
     }
 
@@ -1306,7 +1339,6 @@ impl Reshade {
         ]);
         let _lock = self.lock.lock().await;
         let before = self.manifest.borrow().entry(&key).cloned();
-        let mut disabled = false;
         let result: Result<(), Error> = async {
             if hdr {
                 self.ensure_autohdr().await?;
@@ -1323,7 +1355,6 @@ impl Reshade {
                     let appid_value = json!(game.appid);
                     self.change(move |m| install::disable(m, &appid_value))
                         .await?;
-                    disabled = true;
                 }
             }
             let sources =
@@ -1341,8 +1372,6 @@ impl Reshade {
                 self.shaders_root().to_string_lossy().into_owned(),
             );
             let (prefix_, bits, engine_ini) = (prefix.clone(), info.bits, engine_ini.take());
-            let extra = choices.clone();
-            let key_ = key.clone();
             self.change(move |m| {
                 let setup = install::Setup {
                     game: &game_,
@@ -1356,35 +1385,15 @@ impl Reshade {
                     hdr,
                     settings,
                     engine_ini,
+                    choices,
                 };
-                install::enable(m, &setup)?;
-                if let Some(Value::Object(entry)) = m.entries.get_mut(&key_) {
-                    for (k, v) in &extra {
-                        entry.insert(k.clone(), v.clone());
-                    }
-                }
-                m.save()
+                install::enable(m, &setup)
             })
             .await
         }
         .await;
         if let Err(e) = result {
             log_failure(&format!("enable {} failed", game.appid), &e);
-            // stopped half way in enable (a new record, files already in the folder): it says which add-ons, as the
-            // page does; the old record, untouched or kept by a refused disable, still matches its files
-            let replaced = before.is_none() || disabled;
-            let mut manifest = self.manifest.borrow_mut();
-            if replaced && let Some(Value::Object(entry)) = manifest.entries.get_mut(&key) {
-                for (k, v) in &choices {
-                    entry.insert(k.clone(), v.clone());
-                }
-                if let Err(saved) = manifest.save() {
-                    if !(saved.is_os() || saved.name() == "InstallError") {
-                        return Err(saved);
-                    }
-                    warn!("enable {}: record not saved: {saved}", game.appid);
-                }
-            }
             return Ok(fail(message(&e), None));
         }
         let wine = self
@@ -2074,11 +2083,24 @@ fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
 }
 
 fn main() {
+    // without these folders every path would be relative to wherever the process was started
+    let folders = (
+        dk::user_home(),
+        dk::plugin::plugin_dir(),
+        dk::plugin::settings_dir(),
+        dk::plugin::runtime_dir(),
+    );
+    let (Ok(home), Some(plugin_dir), Some(settings_dir), Some(data_dir)) = folders else {
+        eprintln!(
+            "DeckyReshade cannot start: Decky did not say where the home, plugin, settings and data folders are"
+        );
+        std::process::exit(1);
+    };
     let paths = Paths {
-        home: dk::plugin::user_home().unwrap_or_default(),
-        plugin_dir: dk::plugin::plugin_dir().unwrap_or_default(),
-        settings_dir: dk::plugin::settings_dir().unwrap_or_default(),
-        data_dir: dk::plugin::runtime_dir().unwrap_or_default(),
+        home,
+        plugin_dir,
+        settings_dir,
+        data_dir,
     };
     plugin(Rc::new(Reshade::new(paths)), Ready::new()).run()
 }

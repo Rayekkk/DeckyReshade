@@ -12,8 +12,28 @@ All notable changes to DeckyReshade, newest first.
 
 ### 🐛 Fixed
 
-- **Games:** two games that share an engine-wide RenoDX mod can be turned on at the same time; one of them could fail
-  while both downloaded the mod.
+**Games**
+
+- Turning ReShade on that fails halfway (a full SD card, a read error) no longer leaves the game shown as on with part
+  of its files: the files are taken out again, and the game's own `d3dcompiler_47.dll` and `Engine.ini` are put back.
+  The same happens at the next start when Decky stopped or the device lost power meanwhile.
+- A DLL could be left empty after a power loss right after turning ReShade on.
+- Turning ReShade off no longer deletes a DLL that was in the game folder before and is the same as the plugin's; it
+  stays, and the message names it.
+- Switching the ReShade version tells which games could not be updated (a full disk, an SD card that is out) instead of
+  reporting success for all of them.
+- Two games that share an engine-wide RenoDX mod can be turned on at the same time; one of them could fail while both
+  downloaded the mod.
+- A RenoDX mod that is updated while it is being copied to another game is still recognized as the plugin's when
+  ReShade is turned off there.
+
+**Plugin**
+
+- One unusual entry in Steam's list of non-Steam games no longer hides the whole library.
+- An unusual section in the RenoDX wiki no longer stops the list from updating, and a damaged saved list no longer stops
+  the plugin from starting.
+- Downloads and temp files left by an interrupted install are removed when the plugin starts, and a full disk no longer
+  stops it from starting.
 
 ## [1.1.0] - 2026-12-08
 

@@ -105,7 +105,7 @@ export const applyGame = async (appid: number, name: string, on: boolean, exe = 
     notify(name, res.error ?? "Failed");
     return res.error ?? "Failed";
   }
-  if (res.kept?.length) notify(name, `Left files you changed in place: ${res.kept.join(", ")}.`);
+  if (res.kept?.length) notify(name, `Left files that are yours in place: ${res.kept.join(", ")}.`);
   return "";
 };
 
