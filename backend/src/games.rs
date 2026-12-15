@@ -223,8 +223,8 @@ pub fn scan(steam_root: &Path) -> Vec<Game> {
     games
 }
 
-/// One map of Steam's binary KeyValues (shortcuts.vdf) from `i`: 0x00 nested map, 0x01 string, 0x02 int32, 0x07
-/// uint64 (skipped), 0x08 end; keys in lower case. The data may end without its last 0x08. `None` where Python
+/// One map of Steam's binary KeyValues (shortcuts.vdf) from `i`: 0x00 nested map, 0x01 string, 0x02 int32, 0x08
+/// end; other numbers are skipped; keys in lower case. The data may end without its last 0x08. `None` where Python
 /// raised (ValueError, struct.error).
 fn binary_map(data: &[u8], mut i: usize, depth: usize) -> Option<(Map<String, Value>, usize)> {
     if depth > 900 {
@@ -257,7 +257,11 @@ fn binary_map(data: &[u8], mut i: usize, depth: usize) -> Option<(Map<String, Va
                 i += 4;
                 json!(i32::from_le_bytes(raw))
             }
-            0x07 => {
+            0x03 | 0x04 | 0x06 => {
+                i += 4;
+                continue;
+            }
+            0x07 | 0x0A => {
                 i += 8;
                 continue;
             }

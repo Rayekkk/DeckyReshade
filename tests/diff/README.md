@@ -42,6 +42,9 @@ times of the checks (`checked_at`, `fetched_at`). In `network` the only differen
 last-good copy), whose `fetched_at` is a time; its mods were compared once by hand and are the same (1086 of them).
 `save_report` is not in a case: the report holds the plugin's log and the time.
 
+In `main` and `enabled` one difference is intended: the game's own `ReShade.ini` (Gamma) keeps its mode, which 1.1.0 set to
+0644.
+
 Known differences from 1.1.0, not in the cases:
 
 - An executable whose path is not UTF-8 is not offered (JSON cannot carry its name); 1.1.0 offered it with

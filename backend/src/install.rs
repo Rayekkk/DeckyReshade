@@ -798,7 +798,8 @@ impl Shared<'_> {
 
 /// Records files about to be written; `replacing` keeps the hash of one replaced until the write is done.
 fn record<'a>(entry: &mut Map<String, Value>, new: impl IntoIterator<Item = (&'a str, &'a str)>) {
-    let mut part = |key: &str| match entry.shift_remove(key) {
+    // taken out of their place, which stays: the list keeps the order 1.x wrote
+    let mut part = |key: &str| match entry.get_mut(key).map(Value::take) {
         Some(Value::Object(map)) => map,
         _ => Map::new(),
     };

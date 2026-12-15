@@ -102,3 +102,10 @@ fn a_binary_vdf_reads_as_in_python() {
     );
     assert!(binary_map(b"\x09x\0", 0, 0).is_none());
 }
+
+#[test]
+fn a_field_of_another_type_or_a_missing_end_does_not_hide_the_shortcuts() {
+    let data = b"\x00shortcuts\0\x000\0\x03f\0\x08\x08\x08\x08\x0An\0\x08\x08\x08\x08\x08\x08\x08\x08\x02appid\0\x07\0\0\0\x08";
+    let (map, _) = binary_map(data, 0, 0).unwrap();
+    assert_eq!(map["shortcuts"]["0"], json!({"appid": 7}));
+}

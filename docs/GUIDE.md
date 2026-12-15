@@ -227,8 +227,9 @@ Next to the executable go ReShade under the API's name, `d3dcompiler_47.dll` for
 use and a `ReShade.ini` pointing at the shared shader folders. A game that ships its own `d3dcompiler_47.dll` keeps it
 when it can build Shader Model 5.1; an older one (Windows 8.1's, which fails every DirectX 12 effect) is set aside as
 `d3dcompiler_47.dll.deckyreshade-backup` and put back when you turn ReShade off. Files are only
-ever added: a file of the same name that is not ours stops the setup, every file written is recorded with its
-SHA-256 and removed only while it still matches. `ReShade.ini`, your presets and `ReShade.log` stay as your
+ever added: a file of the same name that is not ours stops the setup, every file is recorded with its
+SHA-256 before it is written and removed only while it still matches; one that was there before with the same content is
+used and stays. Turning ReShade on either finishes or is undone, at the next start when it was interrupted. `ReShade.ini`, your presets and `ReShade.log` stay as your
 settings; the first AutoHDR preset the plugin writes goes with AutoHDR while you have not changed it.
 A ReShade update replaces only the files that still match what was installed.
 
