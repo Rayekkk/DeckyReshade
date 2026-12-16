@@ -374,6 +374,10 @@ impl Reshade {
 
     // ---- state ---------------------------------------------------------------------------------------------------
 
+    fn addon_installed(&self) -> bool {
+        self.release.borrow().get("addon").is_some_and(py::truthy)
+    }
+
     /// The ReShade version games use, when its files are all there.
     fn installed(&self) -> Option<String> {
         let release = self.release.borrow();
@@ -1192,7 +1196,7 @@ impl Reshade {
             return Ok(fail("Set up ReShade first.", None));
         }
         let hdr = py::truthy(autohdr);
-        let addon = self.release.borrow().get("addon").is_some_and(py::truthy);
+        let addon = self.addon_installed();
         if hdr && !(addon && games::DXGI_APIS.contains(&api.as_str())) {
             return Ok(fail(
                 "AutoHDR needs the add-on build and a DirectX 10/11/12 game.",
@@ -1257,6 +1261,7 @@ impl Reshade {
             }
         }
         let mut engine_ini = None;
+        let mut ini_prefix_checked = String::new();
         let wanted_ini = mod_
             .as_ref()
             .and_then(|m| m.get("engine_ini"))
@@ -1292,6 +1297,7 @@ impl Reshade {
                     None,
                 ));
             }
+            ini_prefix_checked = ini_prefix;
             engine_ini = Some(install::EngineIni {
                 path: ini,
                 values: object(values),
@@ -1338,6 +1344,22 @@ impl Reshade {
             ),
         ]);
         let _lock = self.lock.lock().await;
+        // Re-check state after any unlocked RenoDX download to avoid TOCTOU races.
+        if self.installed().is_none() {
+            return Ok(fail("Set up ReShade first.", None));
+        }
+        if (hdr || mod_.is_some()) && !self.addon_installed() {
+            return Ok(fail(
+                "AutoHDR and RenoDX need the add-on build (ReShade version page).",
+                None,
+            ));
+        }
+        if !ini_prefix_checked.is_empty() && install::prefix_in_use(&ini_prefix_checked) {
+            return Ok(fail(
+                "Close the game first: it writes its Engine.ini when it exits.",
+                None,
+            ));
+        }
         let before = self.manifest.borrow().entry(&key).cloned();
         let result: Result<(), Error> = async {
             if hdr {

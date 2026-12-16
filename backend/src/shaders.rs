@@ -400,12 +400,28 @@ fn under(root: &Path, rel: &str) -> PathBuf {
     rel.split('/').fold(root.to_owned(), |p, part| p.join(part))
 }
 
-/// The archive's wanted entries unpacked into `files`: (their destinations, in archive order). A failed read is
-/// `Ok(Err(text))`; a failed write is an `OSError`.
+/// Files in one package; the largest on ReShade's list has 228.
+const MAX_MEMBERS: usize = 4096;
+
+/// The archive's wanted entries unpacked into `files`: their destinations, in archive order.
 fn unpack(archive: &Path, files: &Path, package: &Value, name: &str) -> Result<Vec<String>, Error> {
+    unpack_within(archive, files, package, name, MAX_EXPANDED)
+}
+
+fn unpack_within(
+    archive: &Path,
+    files: &Path,
+    package: &Value,
+    name: &str,
+    max_expanded: u64,
+) -> Result<Vec<String>, Error> {
     let unreadable = || error(format!("{name} is not a readable archive."));
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(|_| unreadable())?;
-    let (mut out, mut total) = (vec![], 0u64);
+    if zip.len() > MAX_MEMBERS {
+        return Err(error(format!("{name} has too many archive entries.")));
+    }
+    let (mut out, mut seen, mut total) = (vec![], BTreeSet::new(), 0u64);
+    let mut buf = vec![0u8; 1 << 16];
     for i in 0..zip.len() {
         let mut member = zip.by_index(i).map_err(|_| unreadable())?;
         let rel = match member.is_dir() {
@@ -413,24 +429,25 @@ fn unpack(archive: &Path, files: &Path, package: &Value, name: &str) -> Result<V
             false => destination(&member.name().map_err(|_| unreadable())?, package),
         };
         let Some(rel) = rel else { continue };
-        total += member.size();
-        if total > MAX_EXPANDED {
-            return Err(error(format!("{name} expands beyond the size limit.")));
-        }
         let dst = under(files, &rel);
         if let Some(parent) = dst.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let mut file = std::fs::File::create(&dst)?;
-        let mut buf = vec![0u8; 1 << 16];
         loop {
             let n = member.read(&mut buf).map_err(|_| unreadable())?;
             if n == 0 {
                 break;
             }
+            total = total.saturating_add(n as u64);
+            if total > max_expanded {
+                return Err(error(format!("{name} expands beyond the size limit.")));
+            }
             std::io::Write::write_all(&mut file, &buf[..n])?;
         }
-        out.push(rel);
+        if seen.insert(rel.clone()) {
+            out.push(rel);
+        }
     }
     Ok(out)
 }
