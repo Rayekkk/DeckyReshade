@@ -27,10 +27,9 @@ fn a_missed_count_adds_as_in_python() {
     assert_eq!(plus_one(Some(&json!("1"))).unwrap_err().name(), "TypeError");
 }
 
-#[cfg(unix)]
-#[test]
-fn enable_game_with_autohdr_checks_installed_addon_release() {
-    let dir = std::env::temp_dir().join(format!("reshade-enable-hdr-{}", std::process::id()));
+/// The plugin with ReShade's add-on build installed, in a folder of its own.
+fn with_addon_build(name: &str) -> (PathBuf, Reshade) {
+    let dir = std::env::temp_dir().join(format!("reshade-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let paths = Paths {
         plugin_dir: dir.join("plugin"),
@@ -38,24 +37,14 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
         data_dir: dir.join("data"),
         home: dir.join("home"),
     };
-    let game_dir = dir.join("game");
     for d in [
         &paths.plugin_dir,
         &paths.settings_dir,
         &paths.data_dir,
         &paths.home,
-        &game_dir,
     ] {
         std::fs::create_dir_all(d).unwrap();
     }
-    // Minimal 64-bit PE header so read_pe detects 64-bit executable.
-    let mut pe = vec![0u8; 128];
-    pe[0..2].copy_from_slice(b"MZ");
-    pe[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
-    pe[0x40..0x44].copy_from_slice(b"PE\0\0");
-    pe[0x44..0x46].copy_from_slice(&0x8664u16.to_le_bytes());
-    std::fs::write(game_dir.join("game.exe"), &pe).unwrap();
-
     let reshade = Reshade::new(paths);
     let version = "6.5.1";
     let variant_dir = reshade.reshade_root().join(release::variant(version, true));
@@ -76,6 +65,23 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
     rel.insert("version".into(), json!(version));
     rel.insert("addon".into(), json!(true));
     *reshade.release.borrow_mut() = rel;
+    (dir, reshade)
+}
+
+#[cfg(unix)]
+#[test]
+fn enable_game_with_autohdr_checks_installed_addon_release() {
+    let (dir, reshade) = with_addon_build("enable-hdr");
+    let game_dir = dir.join("game");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    // Minimal 64-bit PE header so read_pe detects 64-bit executable.
+    let mut pe = vec![0u8; 128];
+    pe[0..2].copy_from_slice(b"MZ");
+    pe[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+    pe[0x40..0x44].copy_from_slice(b"PE\0\0");
+    pe[0x44..0x46].copy_from_slice(&0x8664u16.to_le_bytes());
+    std::fs::write(game_dir.join("game.exe"), &pe).unwrap();
+
     std::fs::create_dir_all(reshade.shaders_root().join("Shaders")).unwrap();
     std::fs::create_dir_all(reshade.shaders_root().join("Textures")).unwrap();
     let idx = reshade.shaders_root().join("index.json");
@@ -111,5 +117,30 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
         .unwrap();
     assert_eq!(ans["ok"], json!(true), "unexpected failure: {ans}");
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_build_is_not_switched_back_while_it_is_being_switched() {
+    let (dir, reshade) = with_addon_build("switch-back");
+    // the switch to the standard build still runs: games have the add-on build until it ends
+    reshade
+        .settings
+        .borrow_mut()
+        .insert("addon".into(), json!(false));
+    reshade.job.borrow_mut().0 = "Switching ReShade build…".into();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let ans = tokio::task::LocalSet::new()
+        .block_on(&rt, reshade.set_setting(&json!("addon"), &json!(true)))
+        .unwrap();
+    assert_eq!(ans["ok"], json!(false), "{ans}");
+    assert!(
+        ans["error"].as_str().unwrap().starts_with("Wait for"),
+        "{ans}"
+    );
+    assert_eq!(reshade.setting("addon"), json!(false));
     let _ = std::fs::remove_dir_all(&dir);
 }

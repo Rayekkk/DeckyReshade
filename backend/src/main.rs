@@ -577,7 +577,11 @@ impl Reshade {
             .get("addon")
             .cloned()
             .unwrap_or(json!(false));
-        if key == "addon" && self.installed().is_some() && !py::eq(&json!(value), &addon) {
+        let job_running = !self.job.borrow().0.is_empty();
+        if key == "addon"
+            && self.installed().is_some()
+            && (!py::eq(&json!(value), &addon) || job_running)
+        {
             let version = self.release.borrow()["version"]
                 .as_str()
                 .unwrap_or("")
@@ -1481,8 +1485,15 @@ impl Reshade {
             return Ok(with(ok(None), &pairs([("managed", json!(managed))])));
         };
         let target = entry["target_dir"].as_str().unwrap_or("").to_owned();
-        let loaded = install::loaded_since(&entry, started);
-        let summary = diag::reshade_log(&target);
+        let entry_probe = entry.clone();
+        let (loaded, summary) = tokio::task::spawn_blocking(move || {
+            (
+                install::loaded_since(&entry_probe, started),
+                diag::reshade_log(&target),
+            )
+        })
+        .await
+        .map_err(|e| Error::new("PanicException", e.to_string()))?;
         info!(
             "session ended: {} loaded={} log errors={}",
             py::str_of(appid),
@@ -1574,7 +1585,7 @@ impl Reshade {
     // ---- logs ----------------------------------------------------------------------------------------------------
 
     /// The end of the plugin's log and, for a game, of its ReShade.log: beside ReShade when set up, else beside exe.
-    fn get_logs(&self, appid: &Value, exe: &Value) -> Result<Value, Error> {
+    async fn get_logs(&self, appid: &Value, exe: &Value) -> Result<Value, Error> {
         let key = self.manifest.borrow().key(appid)?;
         let mut folder = String::new();
         if let Some(key) = key {
@@ -1604,113 +1615,131 @@ impl Reshade {
                 folder = install::dirname(&path);
             }
         }
-        let plugin = diag::tail(&diag::plugin_log_path(), 300);
-        let game_log = match folder.is_empty() {
-            true => String::new(),
-            false => diag::tail(&Path::new(&folder).join(install::LOG), 200),
-        };
+        let (plugin, game_log) = tokio::task::spawn_blocking(move || {
+            let plugin = diag::tail(&diag::plugin_log_path(), 300);
+            let game_log = match folder.is_empty() {
+                true => String::new(),
+                false => diag::tail(&Path::new(&folder).join(install::LOG), 200),
+            };
+            (plugin, game_log)
+        })
+        .await
+        .map_err(|e| Error::new("PanicException", e.to_string()))?;
         Ok(with(
             ok(None),
             &pairs([("plugin", json!(plugin)), ("reshade", json!(game_log))]),
         ))
     }
 
-    fn report(&self) -> Result<PathBuf, Error> {
-        let release = self.release.borrow();
-        let get = |k: &str| release.get(k).cloned().unwrap_or(Value::Null);
-        let packages = shaders::installed(&self.shaders_root());
-        let header = [
-            ("Plugin", self.version.clone()),
-            ("System", diag::os_release(Path::new("/etc/os-release"))),
-            (
-                "Settings",
-                py::str_of(&Value::Object(self.settings.borrow().clone())),
-            ),
-            (
-                "ReShade",
-                format!(
-                    "{} addon={} latest={} check_error={}",
-                    self.installed().unwrap_or_else(|| "None".into()),
-                    py::str_of(&get("addon")),
-                    py::str_of(&get("latest")),
-                    py::repr(&release.get("check_error").cloned().unwrap_or(json!("")))
+    async fn report(&self) -> Result<PathBuf, Error> {
+        let (header, entries, home) = {
+            let release = self.release.borrow();
+            let get = |k: &str| release.get(k).cloned().unwrap_or(Value::Null);
+            let packages = shaders::installed(&self.shaders_root());
+            let header = [
+                ("Plugin", self.version.clone()),
+                ("System", diag::os_release(Path::new("/etc/os-release"))),
+                (
+                    "Settings",
+                    py::str_of(&Value::Object(self.settings.borrow().clone())),
                 ),
-            ),
-            (
-                "AutoHDR files",
-                if self.autohdr_ready(&packages) {
-                    "True"
-                } else {
-                    "False"
-                }
-                .into(),
-            ),
-            (
-                "Shader packages",
-                if packages.is_empty() {
-                    "none".into()
-                } else {
-                    packages.join(", ")
-                },
-            ),
-            ("Library", format!("{} games", self.games.borrow().len())),
-        ];
-        let mut games = vec![];
-        for (appid, e) in &self.manifest.borrow().entries {
-            let get = |k: &str, default: Value| e.get(k).cloned().unwrap_or(default);
-            let target = e["target_dir"].as_str().unwrap_or("").to_owned();
-            let mut files: Vec<String> = e
-                .get("files")
-                .and_then(Value::as_object)
-                .map(|f| f.keys().cloned().collect())
-                .unwrap_or_default();
-            files.sort();
-            let details = vec![
-                ("appid", serde_json::from_str(appid).unwrap_or(json!(appid))),
-                ("folder", e["target_dir"].clone()),
-                ("exe", e["exe"].clone()),
-                ("bits", e["bits"].clone()),
-                ("api", e["api"].clone()),
-                ("autohdr", get("autohdr", json!(false))),
-                ("renodx", get("renodx", json!(""))),
-                ("files", json!(files)),
-                ("wine setting", get("wine", Value::Null)),
-                ("missed sessions", get("missed", json!(0))),
-                ("log", diag::reshade_log(&target)),
+                (
+                    "ReShade",
+                    format!(
+                        "{} addon={} latest={} check_error={}",
+                        self.installed().unwrap_or_else(|| "None".into()),
+                        py::str_of(&get("addon")),
+                        py::str_of(&get("latest")),
+                        py::repr(&release.get("check_error").cloned().unwrap_or(json!("")))
+                    ),
+                ),
+                (
+                    "AutoHDR files",
+                    if self.autohdr_ready(&packages) {
+                        "True"
+                    } else {
+                        "False"
+                    }
+                    .into(),
+                ),
+                (
+                    "Shader packages",
+                    if packages.is_empty() {
+                        "none".into()
+                    } else {
+                        packages.join(", ")
+                    },
+                ),
+                ("Library", format!("{} games", self.games.borrow().len())),
             ];
-            let tail = diag::tail(&Path::new(&target).join(install::LOG), 80);
-            games.push((py::str_of(&e["name"]), details, tail));
-        }
-        let (stamp, now) = local_stamps();
-        let text = diag::report(
-            &now,
-            &header,
-            &games,
-            &diag::tail(&diag::plugin_log_path(), 400),
-        );
-        // a report is shared: no account name in its paths
-        let home = self.paths.home.to_string_lossy();
-        let home = home.trim_end_matches('/');
-        let text = if home.is_empty() {
-            text.replace("", "~")
-        } else {
-            text.replace(home, "~")
+            let entries: Vec<(String, Value)> = self
+                .manifest
+                .borrow()
+                .entries
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            (header, entries, self.paths.home.clone())
         };
-        let path = dk::update::downloads_dir(&self.paths.home)
-            .join(format!("DeckyReshade-report-{stamp}.txt"));
-        let options = dk::fs::WriteOptions {
-            mode: Some(0o644),
-            ..Default::default()
-        };
-        dk::fs::write_atomic(&path, dk::fs::Content::Bytes(text.as_bytes()), &options)?;
-        Ok(path)
+        dk::blocking(move || {
+            let mut games = vec![];
+            for (appid, e) in &entries {
+                let get = |k: &str, default: Value| e.get(k).cloned().unwrap_or(default);
+                let target = e["target_dir"].as_str().unwrap_or("").to_owned();
+                let mut files: Vec<String> = e
+                    .get("files")
+                    .and_then(Value::as_object)
+                    .map(|f| f.keys().cloned().collect())
+                    .unwrap_or_default();
+                files.sort();
+                let details = vec![
+                    ("appid", serde_json::from_str(appid).unwrap_or(json!(appid))),
+                    ("folder", e["target_dir"].clone()),
+                    ("exe", e["exe"].clone()),
+                    ("bits", e["bits"].clone()),
+                    ("api", e["api"].clone()),
+                    ("autohdr", get("autohdr", json!(false))),
+                    ("renodx", get("renodx", json!(""))),
+                    ("files", json!(files)),
+                    ("wine setting", get("wine", Value::Null)),
+                    ("missed sessions", get("missed", json!(0))),
+                    ("log", diag::reshade_log(&target)),
+                ];
+                let tail = diag::tail(&Path::new(&target).join(install::LOG), 80);
+                games.push((py::str_of(&e["name"]), details, tail));
+            }
+            let (stamp, now) = local_stamps();
+            let text = diag::report(
+                &now,
+                &header,
+                &games,
+                &diag::tail(&diag::plugin_log_path(), 400),
+            );
+            // a report is shared: no account name in its paths
+            let home_str = home.to_string_lossy();
+            let home_str = home_str.trim_end_matches('/');
+            let text = if home_str.is_empty() {
+                text.replace("", "~")
+            } else {
+                text.replace(home_str, "~")
+            };
+            let path =
+                dk::update::downloads_dir(&home).join(format!("DeckyReshade-report-{stamp}.txt"));
+            let options = dk::fs::WriteOptions {
+                mode: Some(0o644),
+                ..Default::default()
+            };
+            dk::fs::write_atomic(&path, dk::fs::Content::Bytes(text.as_bytes()), &options)?;
+            Ok(path)
+        })
+        .await
     }
 
     /// A text report in the Downloads folder, for a bug report.
     async fn save_report(&self) -> Result<Value, Error> {
         let saved = {
             let _lock = self.lock.lock().await; // the manifest is not read while a game is being changed
-            self.report()
+            self.report().await
         };
         match saved {
             Ok(path) => {
@@ -2007,7 +2036,7 @@ fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
                 let s = r();
                 move |[a, e]| {
                     let s = s.clone();
-                    async move { s.get_logs(&a, &e) }
+                    async move { s.get_logs(&a, &e).await }
                 }
             },
         )
