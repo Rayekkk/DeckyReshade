@@ -82,14 +82,6 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
     pe[0x44..0x46].copy_from_slice(&0x8664u16.to_le_bytes());
     std::fs::write(game_dir.join("game.exe"), &pe).unwrap();
 
-    std::fs::create_dir_all(reshade.shaders_root().join("Shaders")).unwrap();
-    std::fs::create_dir_all(reshade.shaders_root().join("Textures")).unwrap();
-    let idx = reshade.shaders_root().join("index.json");
-    std::fs::write(
-        &idx,
-        json!({"packages": {AUTOHDR_PACKAGE: {"files": ["Shaders/AutoHDR.fx"]}}}).to_string(),
-    )
-    .unwrap();
     *reshade.games.borrow_mut() = vec![games::Game {
         appid: 42,
         name: "Test Game".into(),
@@ -98,6 +90,9 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
         nonsteam: false,
     }];
     reshade.scanned.set(true);
+
+    // no network: the add-on's download, the first step past every check, stops at once
+    reshade.cancel.cancel();
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -115,7 +110,13 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
             ),
         )
         .unwrap();
-    assert_eq!(ans["ok"], json!(true), "unexpected failure: {ans}");
+    assert!(
+        ans["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("The AutoHDR add-on could not be downloaded"),
+        "{ans}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

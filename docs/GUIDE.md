@@ -201,7 +201,7 @@ Gaming Mode:
 Not tested yet: DirectX 8, 9 and 10 games, non-Steam games, the Steam Deck and other handhelds.
 
 Every DLL and add-on placed in a game folder is checked by SHA-256, and turning ReShade off restores each game's
-files and Wine settings. About 260 automated tests run on Linux and Windows for every change.
+files and Wine settings. Automated tests run on Linux for every change.
 
 DeckyReshade changes files in your game folders. It is provided as is, without warranty (see
 [LICENSE](../LICENSE)); use it at your own risk.
