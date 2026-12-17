@@ -267,6 +267,11 @@ test('a session warning is titled by what happened: AutoHDR left in SDR is no "R
   assert.deepEqual(h.toasts.map(t => t.title), ['DeckyReshade', 'ReShade did not start']);
 });
 
+test('a Steam without the game start and end event does not stop the plugin from loading', () => {
+  const h = panel({ SteamClient: { Apps: {} } });
+  h.exports.default().onDismount();
+});
+
 test('a game page: a failed read offers Try again, a game that cannot be supported only says why', async () => {
   const h = panel();
   let tree = await open(h, state());

@@ -17,7 +17,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.3.0", version = "=0.3.0", features = ["update"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["update"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = { version = "0.11", default-features = false }
@@ -29,7 +29,7 @@ zip = { version = "9.9", default-features = false, features = ["deflate-flate2"]
 
 [dev-dependencies]
 # dk::fs::fault
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.3.0", version = "=0.3.0", features = ["testing"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["testing"] }
 
 [lints]
 workspace = true

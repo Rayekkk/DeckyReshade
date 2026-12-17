@@ -4,13 +4,14 @@
 
 // The panel: the setup wizard until ReShade is in place, then a main list of pages (UI.md §1 level B), About last.
 import { definePlugin, useQuickAccessVisible } from "@decky/api";
-import { Field, PanelSection, PanelSectionRow, Router, Spinner, staticClasses } from "@decky/ui";
+import { Field, PanelSection, PanelSectionRow, Spinner, staticClasses } from "@decky/ui";
 import { FC, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection, UpdateBanner } from "@rayek/deckykit/frontend/about";
 import { API_LABEL, checkForUpdates, Enabled, getState, performUpdate, scanGames, sessionEnded, sessionStarted, State } from "./api";
 import { GamePage } from "./game";
 import { ReshadePage, ShadersPage, TroubleshootingPage } from "./pages";
 import { settle } from "@rayek/deckykit/frontend/result";
+import { onAppLifetime, runningApp } from "@rayek/deckykit/frontend/steamInternals";
 import { applyGame, errorStyle, ICONS, muted, NAME, panel, takeResume, warnText } from "./shared";
 import { ActionButton, infoRow, notify, PageHeader, PageShell, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { inWizard, Run, Wizard } from "./wizard";
@@ -128,7 +129,7 @@ const Content: FC = () => {
   const { reshade, job, settings } = state;
   const working = busy || !!job.task;
   const enabled = (appid: number) => state.enabled.find(g => g.appid === appid);
-  const running = Router.MainRunningApp;
+  const running = runningApp();
   const runningGame = running ? state.games.find(g => g.appid === running.appid) : undefined;
 
   // A download in progress, a failed one or a refused action, at the top of every page.
@@ -257,7 +258,7 @@ const ReshadeIcon = () => (
 export default definePlugin(() => {
   updater().watch();
   // Never fail silently: when a game set up here exits, the backend checks that ReShade actually ran.
-  const lifetime = SteamClient.GameSessions.RegisterForAppLifetimeNotifications(async n => {
+  const lifetime = onAppLifetime(NAME, async n => {
     if (n?.bRunning) {
       await settle(sessionStarted(n.unAppID));
       return;
@@ -273,8 +274,7 @@ export default definePlugin(() => {
     content: <Content />,
     icon: <ReshadeIcon />,
     onDismount() {
-      if (typeof lifetime === "function") lifetime();
-      else lifetime?.unregister();
+      lifetime();
       updates?.dispose();
       updates = null;
     },

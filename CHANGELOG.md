@@ -26,9 +26,16 @@ All notable changes to DeckyReshade, newest first.
   downloaded the mod.
 - A RenoDX mod that is updated while it is being copied to another game is still recognized as the plugin's when
   ReShade is turned off there.
+- Turning AutoHDR or a RenoDX mod on while ReShade switches to the standard build is refused instead of setting the game
+  up with a mod that cannot load.
+- Switching the add-on build back while the first switch still runs no longer leaves the panel showing the other build
+  than games use.
 
 **Plugin**
 
+- The plugin works again after Decky crashed or was killed, without restarting the device, and a backend that stopped
+  says so at once: restart Decky.
+- A Steam client without the game start and end event no longer stops the plugin from loading.
 - One unusual entry in Steam's list of non-Steam games no longer hides the whole library.
 - An unusual section in the RenoDX wiki no longer stops the list from updating, and a damaged saved list no longer stops
   the plugin from starting.
