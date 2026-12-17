@@ -1716,13 +1716,7 @@ impl Reshade {
                 &diag::tail(&diag::plugin_log_path(), 400),
             );
             // a report is shared: no account name in its paths
-            let home_str = home.to_string_lossy();
-            let home_str = home_str.trim_end_matches('/');
-            let text = if home_str.is_empty() {
-                text.replace("", "~")
-            } else {
-                text.replace(home_str, "~")
-            };
+            let text = diag::without_home(&text, &home.to_string_lossy());
             let path =
                 dk::update::downloads_dir(&home).join(format!("DeckyReshade-report-{stamp}.txt"));
             let options = dk::fs::WriteOptions {

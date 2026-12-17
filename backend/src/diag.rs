@@ -204,9 +204,29 @@ pub fn report(
     out.join("\n")
 }
 
+/// The home folder as ~, also as Wine writes it (Z:\home\name): it holds the account's name.
+pub fn without_home(text: &str, home: &str) -> String {
+    let home = home.trim_end_matches('/');
+    if home.is_empty() {
+        return text.to_owned();
+    }
+    text.replace(home, "~")
+        .replace(&home.replace('/', "\\"), "~")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_report_has_no_account_name() {
+        let text = "exe: /home/ann/Games/x.exe\nLoading Z:\\home\\ann\\homebrew\\a.fx";
+        assert_eq!(
+            without_home(text, "/home/ann/"),
+            "exe: ~/Games/x.exe\nLoading Z:~\\homebrew\\a.fx"
+        );
+        assert_eq!(without_home(text, ""), text);
+    }
 
     #[test]
     fn a_log_reads_as_in_python() {

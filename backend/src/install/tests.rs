@@ -270,3 +270,42 @@ fn a_link_in_the_game_folder_is_replaced_and_its_file_left_alone() {
     finish(&mut manifest); // and 1.x's temp name goes
     dir.assert_on("link");
 }
+
+#[test]
+fn two_entries_for_one_folder_share_its_files_until_the_last_is_off() {
+    for (first, last) in [(70, 71), (71, 70)] {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        // a shortcut to the same executable
+        let game = Game {
+            appid: 71,
+            name: "Shortcut".into(),
+            install_dir: dir.text("game"),
+            exe: None,
+            nonsteam: true,
+        };
+        let setup = Setup {
+            game: &game,
+            exe: "game.exe",
+            api: "dxgi",
+            bits: 64,
+            sources: dir.sources(),
+            shaders_dir: "/shaders",
+            prefix: "",
+            preset: Some(autohdr_preset()),
+            hdr: true,
+            settings: None,
+            engine_ini: None,
+            choices: json!({"autohdr": true}).as_object().unwrap().clone(),
+        };
+        enable(&mut manifest, &setup).unwrap();
+        let on = dir.files("game");
+        // nothing left there is the user's
+        assert_eq!(disable(&mut manifest, &json!(first)).unwrap(), [""; 0]);
+        assert_eq!(dir.files("game"), on, "{first} off, {last} still on");
+        let mut manifest = dir.manifest(); // what is on disk says the same
+        assert_eq!(disable(&mut manifest, &json!(last)).unwrap(), [""; 0]);
+        dir.assert_off(&format!("{first}, then {last} off"));
+    }
+}

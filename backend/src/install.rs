@@ -1316,18 +1316,20 @@ pub fn disable(manifest: &mut Manifest, appid: &Value) -> Result<Vec<String>, Er
         .flatten()
         .filter_map(Value::as_str)
         .filter(|n| Path::new(&target_dir).join(n).exists())
+        .filter(|n| !another_put(manifest, &key, &target_dir, n))
         .map(str::to_owned)
         .collect();
-    let backups = entry
+    let mut backups = entry
         .get("backups")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let files = entry
+    let mut files = entry
         .get("files")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    hand_over(manifest, &key, &target_dir, &mut files, &mut backups);
     for name in files.keys() {
         let path = Path::new(&target_dir).join(name);
         let result = (|| -> Result<(), Error> {
@@ -1375,6 +1377,57 @@ pub fn disable(manifest: &mut Manifest, appid: &Value) -> Result<Vec<String>, Er
     manifest.entries.shift_remove(&key);
     manifest.save()?;
     Ok(kept)
+}
+
+/// Whether a file that was there before this game was turned on is another entry's, so ours and not the user's.
+fn another_put(manifest: &Manifest, key: &str, target_dir: &str, name: &str) -> bool {
+    manifest.entries.iter().any(|(k, other)| {
+        k != key
+            && other.get("target_dir").and_then(Value::as_str) == Some(target_dir)
+            && other.get("files").and_then(|f| f.get(name)).is_some()
+    })
+}
+
+/// Files another entry for the same folder also uses (a Steam game and a shortcut to its executable) stay, and become
+/// that entry's: the last one turned off removes them and puts the game's own back.
+fn hand_over(
+    manifest: &mut Manifest,
+    key: &str,
+    target_dir: &str,
+    files: &mut Map<String, Value>,
+    backups: &mut Map<String, Value>,
+) {
+    for (_, other) in manifest.entries.iter_mut().filter(|(k, _)| *k != key) {
+        let Some(other) = other.as_object_mut() else {
+            continue;
+        };
+        if other.get("target_dir").and_then(Value::as_str) != Some(target_dir) {
+            continue;
+        }
+        let hdr = other.get("autohdr").is_some_and(py::truthy);
+        files.retain(|name, digest| {
+            let found = other.get("theirs").and_then(Value::as_array);
+            let found = found.is_some_and(|t| t.contains(&json!(name)));
+            let own = other.get("files").and_then(|f| f.get(name)).is_some();
+            if !(found || own || (hdr && name == PRESET)) {
+                return true;
+            }
+            if let Some(Value::Array(theirs)) = other.get_mut("theirs") {
+                theirs.retain(|t| t != name);
+            }
+            for (part, value) in [("files", Some(&*digest)), ("backups", backups.get(name))] {
+                let Some(value) = value.cloned() else {
+                    continue;
+                };
+                let part = other.entry(part).or_insert_with(|| json!({}));
+                if let Value::Object(part) = part {
+                    part.entry(name.clone()).or_insert(value);
+                }
+            }
+            backups.shift_remove(name);
+            false
+        });
+    }
 }
 
 /// The game's folder: target_dir without the executable's subfolders.
