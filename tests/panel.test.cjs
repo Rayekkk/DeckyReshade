@@ -546,3 +546,60 @@ test('a newer ReShade without known checksums is announced, never offered', asyn
   find(tree, 'Field', 'ReShade version').props.onActivate();
   assert.ok(button(h.render(), 'Update to ReShade 6.8.0'), 'the newest version with known checksums');
 });
+
+test('turning ReShade off in all games goes on past a refusal and says how many are done', async () => {
+  const h = panel();
+  const hades = { ...state().enabled[0], appid: 80, name: 'Hades', renodx: '' };
+  let tree = await open(h, state({ enabled: [state().enabled[0], hades] }));
+  find(tree, 'Field', 'Games').props.onActivate();
+  click(h.render(), 'Turn off ReShade in all games');
+  assert.ok(button(h.render(), 'Turn off ReShade in all games').props.disabled, 'not twice');
+  h.respond('disable_game', { ok: false, error: 'close the game first' });
+  await settle();
+  h.respond('disable_game', { ok: true, kept: [] });
+  await settle();
+  assert.deepEqual(h.calls.filter(c => c.name === 'disable_game').map(c => c.args), [[70], [80]]);
+  assert.ok(h.toasts.some(t => /close the game first/.test(t.body)), 'the refusal');
+  assert.match(h.toasts.at(-1).body, /^1 of 2 games /);
+});
+
+test('a log or report that fails says so, a saved report says where it is', async () => {
+  const h = panel();
+  let tree = await open(h, state());
+  find(tree, 'Field', 'Troubleshooting').props.onActivate();
+  tree = h.render();
+  click(tree, 'Show plugin log');
+  h.fail('get_logs', new Error('backend gone'));
+  await settle();
+  click(tree, 'Save report to Downloads');
+  h.respond('save_report', { ok: false, error: 'The report could not be saved (No space left on device).' });
+  await settle();
+  assert.deepEqual(h.toasts.map(t => t.body), ['backend gone', 'The report could not be saved (No space left on device).']);
+  assert.equal(h.modals.length, 0);
+  click(tree, 'Save report to Downloads');
+  h.respond('save_report', { ok: true, path: '/home/deck/Downloads/DeckyReshade-report-1.txt' });
+  await settle();
+  assert.equal(h.modals.length, 1);
+  assert.equal(h.toasts.length, 2);
+});
+
+test('shader packages and build settings send what was switched; a required package stays', async () => {
+  const h = panel();
+  const pack = (id, required) => ({ id, name: id, description: '', default: false, required });
+  const s = state({ shaders: { installed: ['base'], packages: [pack('base', true), pack('extra', false)] } });
+  let tree = await open(h, s);
+  find(tree, 'Field', 'Shaders').props.onActivate();
+  tree = h.render();
+  assert.ok(find(tree, 'ToggleField', 'base').props.disabled);
+  find(tree, 'ToggleField', 'extra').props.onChange(true);
+  assert.ok(find(h.render(), 'ToggleField', 'extra').props.disabled, 'not while the call is out');
+  assert.deepEqual(h.respond('set_package', ok(s)).args, ['extra', true]);
+  await settle();
+  click(h.render(), '‹ ReShade');
+  find(h.render(), 'Field', 'ReShade version').props.onActivate();
+  find(h.render(), 'ToggleField', 'Add-on build').props.onChange(false);
+  assert.deepEqual(h.respond('set_setting', ok(s)).args, ['addon', false]);
+  await settle();
+  find(h.render(), 'ToggleField', 'Use launch options').props.onChange(true);
+  assert.deepEqual(h.respond('set_setting', ok(s)).args, ['use_launch_options', true]);
+});

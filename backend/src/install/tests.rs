@@ -309,3 +309,173 @@ fn two_entries_for_one_folder_share_its_files_until_the_last_is_off() {
         dir.assert_off(&format!("{first}, then {last} off"));
     }
 }
+
+#[test]
+fn a_file_that_is_not_ours_stops_the_turn_on() {
+    let dir = Dir::new();
+    let dll = dir.at("game/dxgi.dll");
+    std::fs::write(&dll, "another mod").unwrap();
+    let mut manifest = dir.manifest();
+    let e = dir.enable(&mut manifest).unwrap_err();
+    assert!(e.message().contains("dxgi.dll already exists"), "{e}");
+    assert!(manifest.entries.is_empty());
+    assert_eq!(std::fs::read(&dll).unwrap(), b"another mod");
+    std::fs::remove_file(&dll).unwrap();
+    dir.assert_off("refused");
+}
+
+#[test]
+fn files_the_user_changed_stay_when_the_game_is_turned_off() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    let changed = ["game/dxgi.dll", "game/ReShadePreset.ini", "cfg/Engine.ini"];
+    for name in changed {
+        chmod(&dir.at(name), 0o644).unwrap(); // Engine.ini is read-only
+        std::fs::write(dir.at(name), "mine").unwrap();
+    }
+    let mut kept = disable(&mut manifest, &json!(70)).unwrap();
+    kept.sort();
+    assert_eq!(kept, [ENGINE_INI, PRESET, "dxgi.dll"]);
+    for name in changed {
+        assert_eq!(std::fs::read(dir.at(name)).unwrap(), b"mine", "{name}");
+    }
+    assert!(manifest.entries.is_empty());
+}
+
+#[test]
+fn an_existing_reshade_ini_keeps_what_the_user_has() {
+    let text = "[OVERLAY]\nEffectSearchPaths=no\n[general]\nEffectSearchPaths=C:\\mine\nx=1\n";
+    let once = with_shader_paths(text, "/s");
+    assert_eq!(
+        once,
+        "[OVERLAY]\nEffectSearchPaths=no\n[general]\nTextureSearchPaths=Z:\\s\\Textures\\**\n\
+         EffectSearchPaths=C:\\mine,Z:\\s\\Shaders\\**\nx=1\n"
+    );
+    assert_eq!(with_shader_paths(&once, "/s"), once, "added once");
+    let fresh = "[GENERAL]\nEffectSearchPaths=Z:\\s\\Shaders\\**\n";
+    assert!(with_shader_paths("", "/s").starts_with(fresh));
+    // AutoHDR's switch: changed in place, or added
+    assert_eq!(
+        with_hdr("[hdr]\nenablehdr = 0\nx=1\n[A]\n"),
+        "[hdr]\nEnableHDR=1\nx=1\n[A]\n"
+    );
+    assert_eq!(with_hdr("[A]\na=1\n\n"), "[A]\na=1\n\n[HDR]\nEnableHDR=1\n");
+}
+
+#[test]
+fn an_engine_ini_in_utf_16_is_read_and_written_as_such() {
+    let dir = Dir::new();
+    let ini = dir.at("cfg/Engine.ini");
+    let original = encode("[Core]\r\nName=Zażółć\r\n", "utf-16");
+    std::fs::write(&ini, &original).unwrap();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    assert_eq!(
+        decode(&std::fs::read(&ini).unwrap(), "utf-16"),
+        "[Core]\r\nName=Zażółć\r\n\r\n[Sys]\r\nr.HDR=1\r\n"
+    );
+    disable(&mut manifest, &json!(70)).unwrap();
+    assert_eq!(std::fs::read(&ini).unwrap(), original);
+}
+
+#[test]
+fn an_unreal_game_and_its_settings_are_found() {
+    let dir = Dir::new();
+    let make = |name: &str| std::fs::create_dir_all(dir.at(name)).unwrap();
+    let root = dir.text("ue");
+    assert_eq!(unreal_project(&root, "Proj/Binaries/Win64/P.exe"), "Proj");
+    for folder in ["Engine", "Proj"] {
+        make(&format!("ue/{folder}/Binaries"));
+        make(&format!("ue/{folder}/Content"));
+    }
+    assert_eq!(unreal_project(&root, "P.exe"), "Proj");
+    assert_eq!(unreal_project(&root, "Engine/Binaries/Win64/P.exe"), "Proj");
+    make("ue/Other/Binaries");
+    make("ue/Other/Content");
+    assert_eq!(unreal_project(&root, "P.exe"), "", "two projects: unclear");
+
+    let prefix = dir.text("pfx70");
+    assert_eq!(engine_ini_path(&prefix, "Proj"), "");
+    let config = "pfx/drive_c/users/steamuser/AppData/Local/Proj/Saved/Config";
+    for platform in ["WindowsNoEditor", "Windows"] {
+        make(&format!("pfx70/{config}/{platform}"));
+        let want = format!("{prefix}/{config}/{platform}/Engine.ini");
+        assert_eq!(engine_ini_path(&prefix, "Proj").replace('\\', "/"), want);
+    }
+}
+
+/// An OpenGL game set up with a Wine setting in its prefix, in a library on a card.
+#[cfg(unix)]
+fn on_a_card() -> (dk::steam::fake::FakeSteam, PathBuf, Manifest) {
+    let steam = dk::steam::fake::FakeSteam::new();
+    let card = steam.library("card");
+    let folder = steam.app(&card, 70, "Game", "Game");
+    let dll = steam.home.join("src/opengl32.dll");
+    steam.file(&folder.join("bin/game.exe"), b"x");
+    steam.file(
+        &card.join("steamapps/compatdata/70/pfx/user.reg"),
+        b"WINE\n",
+    );
+    steam.file(&dll, b"ReShade");
+    let game = crate::games::scan(&steam.root).remove(0);
+    let prefix = wine_prefix(&game, &steam.root);
+    assert_eq!(prefix, s(&card.join("steamapps/compatdata/70")));
+    let mut manifest = Manifest::open(steam.home.join("manifest.json"));
+    let setup = Setup {
+        game: &game,
+        exe: "bin/game.exe",
+        api: "opengl32",
+        bits: 64,
+        sources: vec![("opengl32.dll".into(), s(&dll))],
+        shaders_dir: "/shaders",
+        prefix: &prefix,
+        preset: None,
+        hdr: false,
+        settings: None,
+        engine_ini: None,
+        choices: Map::new(),
+    };
+    enable(&mut manifest, &setup).unwrap();
+    (steam, card, manifest)
+}
+
+#[test]
+#[cfg(unix)]
+fn a_game_moved_to_another_library_is_followed_there() {
+    let (steam, card, mut manifest) = on_a_card();
+    let (from, to) = (card.join("steamapps"), steam.root.join("steamapps"));
+    std::fs::create_dir_all(to.join("compatdata")).unwrap();
+    for part in ["common/Game", "appmanifest_70.acf", "compatdata/70"] {
+        std::fs::rename(from.join(part), to.join(part)).unwrap();
+    }
+    let games = crate::games::scan(&steam.root);
+    let mut follow = || follow_moved(&mut manifest, &games, &steam.root).unwrap();
+    assert_eq!(follow().len(), 1);
+    assert_eq!(follow(), [""; 0]);
+    let mut manifest = Manifest::open(steam.home.join("manifest.json"));
+    assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [""; 0]);
+    assert!(!to.join("common/Game/bin/opengl32.dll").exists());
+    let reg = std::fs::read(to.join("compatdata/70/pfx/user.reg")).unwrap();
+    assert_eq!(reg, b"WINE\n");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_game_is_forgotten_when_uninstalled_not_when_its_card_is_out() {
+    let (steam, card, mut manifest) = on_a_card();
+    let out = steam.home.join("card-out");
+    std::fs::rename(&card, &out).unwrap();
+    let changed = follow_moved(&mut manifest, &[], &steam.root).unwrap();
+    assert_eq!(changed, [""; 0]);
+    assert!(manifest.entry("70").is_some());
+    std::fs::rename(&out, &card).unwrap();
+    std::fs::remove_dir_all(card.join("steamapps/common/Game")).unwrap();
+    let changed = follow_moved(&mut manifest, &[], &steam.root).unwrap();
+    assert_eq!(changed, ["Game is no longer installed"]);
+    let saved = Manifest::open(steam.home.join("manifest.json"));
+    assert!(saved.entries.is_empty());
+    // the prefix Steam left behind has no setting of ours
+    let reg = std::fs::read(card.join("steamapps/compatdata/70/pfx/user.reg")).unwrap();
+    assert_eq!(reg, b"WINE\n");
+}

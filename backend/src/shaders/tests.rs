@@ -82,3 +82,68 @@ fn unpack_deduplicates_destinations_and_enforces_limits() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn only_shaders_and_textures_leave_an_archive() {
+    let pkg = json!({"shaders": "Std", "textures": "", "deny": ["bad.fx"]});
+    for (member, want) in [
+        ("r-main/Shaders/Sub/A.fx", Some("Shaders/Std/Sub/A.fx")),
+        ("r-main/textures/T.PNG", Some("Textures/T.PNG")),
+        ("r-main/Root.fxh", Some("Shaders/Std/Root.fxh")),
+        ("r-main/Shaders/Bad.fx", None),
+        ("r-main/Shaders/run.exe", None),
+        ("r-main/Shaders/ReShade64.dll", None),
+        ("r-main/Shaders/a.addon64", None),
+        ("r-main/Shaders/../../../x.fx", None),
+        ("r-main//x.fx", None),
+        ("r-main/Shaders/C:\\x.fx", None),
+        ("x.fx", None),
+    ] {
+        assert_eq!(destination(member, &pkg).as_deref(), want, "{member}");
+    }
+    assert_eq!(subfolder(".\\reshade\\Shaders\\..\\..\\x", "shaders"), "");
+}
+
+#[test]
+fn removing_a_package_leaves_files_another_one_has() {
+    let root = std::env::temp_dir().join(format!("reshade-shared-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Shaders")).unwrap();
+    let names = ["a.fx", "both.fxh", "b.fx"];
+    for name in names {
+        std::fs::write(root.join("Shaders").join(name), "x").unwrap();
+    }
+    let index = json!({"a": ["Shaders/a.fx", "Shaders/both.fxh"],
+                       "b": ["Shaders/both.fxh", "Shaders/b.fx"]});
+    save_index(&root, index.as_object().unwrap()).unwrap();
+    let after = |id: &str| {
+        remove(&root, &json!(id)).unwrap();
+        let files = names.map(|n| root.join("Shaders").join(n).exists());
+        (installed(&root).join(" "), files)
+    };
+    assert_eq!(after("unknown"), ("a b".into(), [true, true, true]));
+    assert_eq!(after("a"), ("b".into(), [false, true, true]));
+    assert_eq!(after("b"), (String::new(), [false, false, false]));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_failed_package_download_changes_nothing() {
+    let root = std::env::temp_dir().join(format!("reshade-nopkg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let index = json!({"a": ["Shaders/a.fx"]});
+    save_index(&root, index.as_object().unwrap()).unwrap();
+    let cancel = Cancel::new();
+    cancel.cancel(); // no network
+    let package = json!({"id": "a", "name": "A", "url": "https://github.com/a/b/archive/main.zip"});
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let e = rt.block_on(install(&root, &package, &cancel)).unwrap_err();
+    assert!(e.message().starts_with("A could not be downloaded"), "{e}");
+    assert!(!root.join(".a.part").exists());
+    assert_eq!(Value::Object(load_index(&root)), index);
+    std::fs::remove_dir_all(&root).unwrap();
+}

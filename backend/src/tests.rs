@@ -2,6 +2,9 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 use super::*;
 
+#[cfg(unix)] // game paths are Linux ones
+mod calls;
+
 #[test]
 fn settings_keep_only_known_values() {
     let dir = std::env::temp_dir().join(format!("reshade-main-{}", std::process::id()));

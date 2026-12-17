@@ -449,4 +449,53 @@ mod tests {
         assert_eq!(machine(&data[..0x82]), None);
         assert_eq!(machine(b"MZ"), None);
     }
+
+    #[test]
+    fn an_installer_gives_both_dlls_or_is_refused() {
+        use crate::games::tests::pe;
+        use std::io::Write as _;
+        let dir = std::env::temp_dir().join(format!("reshade-setup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // as the real one: the ZIP follows a program
+        let setup = |files: &[(&str, &[u8])]| {
+            let mut w = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+            for (name, data) in files {
+                w.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                w.write_all(data).unwrap();
+            }
+            let path = dir.join("setup.exe");
+            let zip = w.finish().unwrap().into_inner();
+            std::fs::write(&path, [pe(32, &[]), zip].concat()).unwrap();
+            path
+        };
+        let (d32, d64) = (pe(32, &[]), pe(64, &[]));
+        let (n32, n64) = ("ReShade32.dll", "ReShade64.dll");
+        extract(&setup(&[(n32, &d32), (n64, &d64)]), &dir).unwrap();
+        assert!(is_complete(&dir));
+        assert_eq!(std::fs::read(dir.join(n32)).unwrap(), d32);
+        for (files, why) in [
+            (vec![], "not a ReShade installer"),
+            (vec![(n64, &d64[..])], "not a ReShade installer"),
+            (vec![(n64, &d32[..]), (n32, &d32[..])], "not a 64-bit"),
+        ] {
+            let e = extract(&setup(&files), &dir).unwrap_err();
+            assert!(e.message().contains(why), "{e}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_builds_no_longer_used_are_pruned() {
+        let dir = std::env::temp_dir().join(format!("reshade-prune-{}", std::process::id()));
+        let names = ["6.8.0-addon", "6.8.0", "6.7.3-addon.part", "compiler"];
+        for name in names {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        prune(&dir, "6.8.0-addon");
+        let left = names.map(|n| dir.join(n).exists());
+        assert_eq!(left, [true, false, false, true]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

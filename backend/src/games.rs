@@ -748,4 +748,4 @@ pub fn inspect(game: &Game) -> (Vec<Map<String, Value>>, bool) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+//! The panel's calls on a Steam library with one game, ReShade installed and no network.
+use super::*;
+use dk::steam::fake::FakeSteam;
+use games::tests::pe;
+
+struct Rig {
+    reshade: Reshade,
+    steam: FakeSteam,
+    /// the folder of the one game (10, "Game")
+    game: PathBuf,
+    dir: PathBuf,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Rig {
+    fn new(name: &str) -> Self {
+        let (dir, mut reshade) = with_addon_build(name);
+        let steam = FakeSteam::new();
+        let game = steam.app(&steam.root, 10, "Game", "Game");
+        steam.file(&game.join("game.exe"), &pe(64, &["d3d11.dll"]));
+        reshade.paths.home = steam.home.clone();
+        reshade.cancel.cancel(); // every download stops at once
+        let rig = Self {
+            reshade,
+            steam,
+            game,
+            dir,
+        };
+        assert_eq!(rig.run(rig.reshade.scan_games())["ok"], true);
+        rig
+    }
+
+    fn run(&self, call: impl Future<Output = Result<Value, Error>>) -> Value {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&rt, call).unwrap()
+    }
+
+    fn enable(&self, exe: &str, api: &str, autohdr: bool, renodx: &str) -> Value {
+        self.run(self.reshade.enable_game(
+            &json!(10),
+            &json!(exe),
+            &json!(api),
+            &json!(autohdr),
+            &json!(renodx),
+        ))
+    }
+
+    fn disable(&self) -> Value {
+        self.run(self.reshade.disable_game(&json!(10)))
+    }
+
+    fn page(&self) -> Value {
+        self.run(self.reshade.get_game(&json!(10), &json!(""), &json!("")))
+    }
+
+    /// One session of the game; `log`: what ReShade wrote in it.
+    fn session(&self, log: Option<&str>) -> Value {
+        let _ = std::fs::remove_file(self.game.join(install::LOG));
+        self.reshade.session_started(&json!(10)).unwrap();
+        if let Some(log) = log {
+            std::fs::write(self.game.join(install::LOG), log).unwrap();
+        }
+        self.run(self.reshade.session_ended(&json!(10)))
+    }
+
+    fn files(&self) -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<_> = std::fs::read_dir(&self.game)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                let name = e.file_name().into_string().unwrap();
+                (name, std::fs::read(e.path()).unwrap())
+            })
+            .collect();
+        files.sort();
+        files
+    }
+}
+
+fn refused(answer: &Value, why: &str) {
+    assert_eq!(answer["ok"], false, "{answer}");
+    let error = answer["error"].as_str().unwrap();
+    assert!(error.contains(why), "{error:?} does not say {why:?}");
+}
+
+#[test]
+fn a_game_is_turned_on_and_off() {
+    let rig = Rig::new("on-off");
+    let before = rig.files();
+    let page = rig.page();
+    assert_eq!(
+        (&page["exe"], &page["bits"], &page["detected_api"]),
+        (&json!("game.exe"), &json!(64), &json!("dxgi"))
+    );
+    assert_eq!(page["enabled"], false);
+    let answer = rig.enable("game.exe", "dxgi", false, "");
+    assert_eq!(answer["ok"], true, "{answer}");
+    let names: Vec<String> = rig.files().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(
+        names,
+        ["ReShade.ini", "d3dcompiler_47.dll", "dxgi.dll", "game.exe"]
+    );
+    let ini = std::fs::read_to_string(rig.game.join("ReShade.ini")).unwrap();
+    let shaders = rig.reshade.shaders_root().to_string_lossy().into_owned();
+    let path = format!("Z:{}\\Shaders\\**\r\n", shaders.replace('/', "\\"));
+    assert!(ini.contains(&path), "{ini}");
+    assert_eq!(rig.page()["enabled"], true);
+    let enabled = &rig.reshade.state().unwrap()["enabled"];
+    assert_eq!(
+        (&enabled[0]["appid"], &enabled[0]["api"]),
+        (&json!(10), &json!("dxgi"))
+    );
+    // another API: the first one's DLL goes
+    assert_eq!(rig.enable("game.exe", "d3d9", false, "")["ok"], true);
+    assert!(rig.game.join("d3d9.dll").exists());
+    assert!(!rig.game.join("dxgi.dll").exists());
+
+    let answer = rig.disable();
+    assert_eq!((&answer["ok"], &answer["kept"]), (&json!(true), &json!([])));
+    let mut after = rig.files();
+    after.retain(|(n, _)| n != "ReShade.ini"); // the user's settings stay
+    assert_eq!(after, before);
+    assert_eq!(rig.reshade.state().unwrap()["enabled"], json!([]));
+}
+
+#[test]
+fn a_refused_turn_on_says_why_and_touches_nothing() {
+    let rig = Rig::new("refused");
+    let outside = rig.steam.home.join("outside.exe");
+    rig.steam.file(&outside, &pe(64, &[]));
+    std::os::unix::fs::symlink(&outside, rig.game.join("link.exe")).unwrap();
+    rig.steam.file(&rig.game.join("text.exe"), b"not a program");
+    *rig.reshade.renodx.borrow_mut() = object(json!({"mods": [
+        {"name": "Link only", "files": {}},
+        {"name": "Unreal", "files": {"64": "https://mqhaji.github.io/renodx/a.addon64"},
+         "engine_ini": {"SystemSettings": {"r.AllowHDR": "1"}}},
+    ]}));
+    let before = rig.files();
+    let game = "game.exe";
+    for (exe, api, hdr, renodx, why) in [
+        (game, "vulkan", false, "", "Vulkan games are not supported"),
+        (game, "d3d9", true, "", "AutoHDR needs the add-on build"),
+        (game, "dxgi", false, "Gone", "no longer in the list"),
+        (game, "dxgi", true, "Link only", "not both"),
+        (game, "dxgi", false, "Link only", "no direct download"),
+        (
+            game,
+            "dxgi",
+            false,
+            "Unreal",
+            "Unreal Engine folders are not where",
+        ),
+        (
+            "../../../../../../outside.exe",
+            "dxgi",
+            false,
+            "",
+            "not in the game's folder",
+        ),
+        ("link.exe", "dxgi", false, "", "not in the game's folder"),
+        ("gone.exe", "dxgi", false, "", "not in the game's folder"),
+        ("text.exe", "dxgi", false, "", "not a Windows executable"),
+        (game, "opengl32", false, "", "Start the game once first"),
+    ] {
+        refused(&rig.enable(exe, api, hdr, renodx), why);
+    }
+    rig.reshade.games.borrow_mut()[0].appid = 11; // gone from the library
+    refused(&rig.enable(game, "dxgi", false, ""), "Game not found");
+    rig.reshade.games.borrow_mut()[0].appid = 10;
+    // the standard build
+    let root = rig.reshade.reshade_root();
+    std::fs::rename(root.join("6.5.1-addon"), root.join("6.5.1")).unwrap();
+    rig.reshade
+        .release
+        .borrow_mut()
+        .insert("addon".into(), json!(false));
+    refused(
+        &rig.enable(game, "dxgi", true, ""),
+        "AutoHDR needs the add-on build",
+    );
+    refused(
+        &rig.enable(game, "dxgi", false, "Link only"),
+        "RenoDX needs the add-on build",
+    );
+    std::fs::remove_dir_all(root.join("6.5.1")).unwrap();
+    refused(&rig.enable(game, "dxgi", false, ""), "Set up ReShade first");
+    assert_eq!(rig.files(), before);
+    assert!(rig.reshade.manifest.borrow().entries.is_empty());
+}
+
+#[test]
+fn an_opengl_game_gets_a_wine_setting_only_while_it_is_closed() {
+    let rig = Rig::new("wine");
+    let prefix = rig.steam.root.join("steamapps/compatdata/10");
+    let reg = prefix.join("pfx/user.reg");
+    rig.steam.file(&reg, b"WINE REGISTRY Version 2\n");
+    let now = || (rig.files(), std::fs::read_to_string(&reg).unwrap());
+    let before = now();
+    for (name, value) in [
+        ("STEAM_COMPAT_DATA_PATH", prefix.clone()),
+        ("WINEPREFIX", prefix.join("pfx")),
+    ] {
+        let mut running = std::process::Command::new("sleep")
+            .arg("60")
+            .env(name, value)
+            .spawn()
+            .unwrap();
+        let answer = rig.enable("game.exe", "opengl32", false, "");
+        running.kill().unwrap();
+        running.wait().unwrap();
+        refused(&answer, "close the game first");
+        assert_eq!(now(), before, "{name}");
+    }
+    assert_eq!(rig.enable("game.exe", "opengl32", false, "")["ok"], true);
+    let text = now().1;
+    assert!(text.contains("\"opengl32\"=\"native,builtin\""), "{text}");
+    assert_eq!(rig.disable()["ok"], true);
+    assert_eq!(now().1, before.1);
+    // with launch options Wine is the user's
+    rig.reshade
+        .settings
+        .borrow_mut()
+        .insert("use_launch_options".into(), json!(true));
+    assert_eq!(rig.enable("game.exe", "opengl32", false, "")["ok"], true);
+    assert_eq!(now().1, before.1);
+}
+
+#[test]
+fn reshade_missing_twice_in_a_row_is_worth_a_warning() {
+    let rig = Rig::new("sessions");
+    assert_eq!(rig.session(None)["managed"], false);
+    rig.enable("game.exe", "dxgi", false, "");
+    let quiet = |answer: Value, loaded: bool| {
+        assert_eq!(answer["loaded"], loaded, "{answer}");
+        assert!(answer.get("warning").is_none(), "{answer}");
+    };
+    quiet(rig.session(None), false);
+    quiet(rig.session(Some("log")), true);
+    quiet(rig.session(None), false); // counted from zero again
+    let answer = rig.session(None);
+    let warning = answer["warning"].as_str().unwrap();
+    assert!(
+        warning.contains("did not start in Game twice in a row"),
+        "{warning}"
+    );
+    assert!(warning.contains("Use launch options"), "{warning}");
+    // an end without a start (the plugin was restarted meanwhile) proves nothing
+    let ended = rig.run(rig.reshade.session_ended(&json!(10)));
+    assert_eq!(
+        (&ended["managed"], ended.get("loaded")),
+        (&json!(true), None)
+    );
+}
+
+#[test]
+fn autohdr_left_in_sdr_is_said_once() {
+    for (line, why) in [
+        ("[AutoHDR] no HDR support", "ran without HDR"),
+        ("[AutoHDR] anything else", "could not switch Game to HDR"),
+    ] {
+        let rig = Rig::new("hdr-session");
+        rig.enable("game.exe", "dxgi", false, "");
+        rig.reshade.manifest.borrow_mut().entries["10"]["autohdr"] = json!(true);
+        let log = format!("x | INFO | {line}\n");
+        let first = rig.session(Some(&log));
+        assert_eq!(first["loaded"], true);
+        assert!(first["warning"].as_str().unwrap().contains(why), "{first}");
+        assert!(rig.session(Some(&log)).get("warning").is_none());
+    }
+}
+
+#[test]
+fn downloaded_files_stay_while_a_game_uses_them() {
+    let rig = Rig::new("remove");
+    rig.enable("game.exe", "dxgi", false, "");
+    let remove = || rig.run(rig.reshade.job("Removing…", false, Work::RemoveData));
+    let answer = remove();
+    refused(&answer, "Turn ReShade off in all games first");
+    let state = &answer["state"];
+    assert_eq!(state["job"], json!({"task": "", "error": answer["error"]}));
+    assert_eq!(state["reshade"]["installed"], "6.5.1");
+    rig.disable();
+    let answer = remove();
+    assert_eq!(answer["ok"], true, "{answer}");
+    let state = &answer["state"];
+    assert_eq!(state["job"], json!({"task": "", "error": ""}));
+    assert_eq!(state["reshade"]["installed"], Value::Null);
+}
+
+#[test]
+fn a_switch_that_cannot_download_puts_the_setting_back() {
+    let rig = Rig::new("switch-fails");
+    rig.enable("game.exe", "dxgi", false, "");
+    let before = rig.files();
+    let version = |v: &str| rig.run(rig.reshade.set_version(&json!(v)));
+    let setting = |k: &str, v: bool| rig.run(rig.reshade.set_setting(&json!(k), &json!(v)));
+    refused(&version("6.4.1"), "could not be downloaded");
+    refused(&setting("addon", false), "could not be downloaded");
+    refused(&version("1.0.0"), "not offered");
+    refused(&setting("x", true), "Unknown setting");
+    let saved = Value::Object(load_settings(&rig.reshade.settings_path()));
+    assert_eq!(saved, Value::Object(default_settings()));
+    assert_eq!(rig.reshade.state().unwrap()["settings"], saved);
+    assert_eq!(rig.reshade.installed().as_deref(), Some("6.5.1"));
+    assert_eq!(rig.files(), before);
+    rig.reshade.unload();
+    refused(&version("6.4.1"), "stopping");
+}
+
+#[test]
+fn a_start_clears_cut_downloads_and_trusts_no_saved_link() {
+    let rig = Rig::new("start");
+    let data = &rig.reshade.paths.data_dir;
+    let cut = [
+        "reshade/6.8.0.part/setup.exe",
+        "shaders/.a.part/package.zip",
+        "renodx/a.addon64.abc.new",
+    ];
+    for name in cut {
+        rig.steam.file(&data.join(name), b"x");
+    }
+    rig.steam.file(&data.join("renodx/a.addon64"), b"x");
+    let good = "https://mqhaji.github.io/renodx/a.addon64";
+    let files = json!({"64": good, "32": "https://eve.example/a.addon32"});
+    let saved = json!({"mods": [{"name": "A", "files": files}]});
+    rig.steam
+        .file(&data.join("renodx.json"), saved.to_string().as_bytes());
+    rig.reshade.start().unwrap();
+    assert_eq!(cut.map(|name| data.join(name).exists()), [false; 3]);
+    assert!(data.join("renodx/a.addon64").exists());
+    let mods = rig.reshade.renodx.borrow()["mods"].clone();
+    assert_eq!(mods[0]["files"], json!({"64": good}));
+}
+
+#[test]
+fn with_a_damaged_list_of_games_nothing_is_changed() {
+    let rig = Rig::new("damaged");
+    let path = rig.reshade.paths.settings_dir.join("manifest.json");
+    // an entry without its files: what was put into the game is unknown
+    rig.steam
+        .file(&path, br#"{"10": {"name": "Game", "target_dir": "/x"}}"#);
+    *rig.reshade.manifest.borrow_mut() = Manifest::open(path);
+    rig.reshade.start().unwrap();
+    let before = rig.files();
+    refused(&rig.enable("game.exe", "dxgi", false, ""), "is damaged");
+    refused(&rig.disable(), "is damaged");
+    let remove = rig.reshade.job("Removing…", false, Work::RemoveData);
+    refused(&rig.run(remove), "is damaged");
+    assert!(rig.reshade.reshade_root().join("6.5.1-addon").is_dir());
+    assert_eq!(rig.files(), before);
+}
+
+#[test]
+fn logs_come_only_from_the_game_and_a_report_names_no_account() {
+    let rig = Rig::new("logs");
+    let home = rig.steam.home.to_string_lossy().into_owned();
+    rig.steam
+        .file(&rig.steam.home.join(install::LOG), b"not the game's");
+    let text = format!("Loading {home}/a.fx");
+    rig.steam
+        .file(&rig.game.join(install::LOG), text.as_bytes());
+    let log = |exe: &str| {
+        let answer = rig.run(rig.reshade.get_logs(&json!(10), &json!(exe)));
+        answer["reshade"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(log("game.exe"), text);
+    assert_eq!(log("../../../../../../x.exe"), "");
+    rig.enable("game.exe", "dxgi", false, "");
+    let saved = rig.run(rig.reshade.save_report());
+    let path = saved["path"].as_str().unwrap();
+    assert!(path.starts_with(&format!("{home}/")), "{saved}");
+    let report = std::fs::read_to_string(path).unwrap();
+    assert!(report.contains("Loading ~/a.fx"), "{report}");
+    assert!(report.contains("6.5.1 addon=True"), "{report}");
+    assert!(!report.contains(&home), "{report}");
+}
+
+#[test]
+fn a_native_game_is_not_supported() {
+    let rig = Rig::new("native");
+    std::fs::remove_file(rig.game.join("game.exe")).unwrap();
+    let page = rig.page();
+    refused(&page, "No Windows executable");
+    assert_eq!(page["unsupported"], true);
+}
