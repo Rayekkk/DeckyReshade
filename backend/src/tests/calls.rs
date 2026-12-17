@@ -215,6 +215,13 @@ fn an_opengl_game_gets_a_wine_setting_only_while_it_is_closed() {
             .env(name, value)
             .spawn()
             .unwrap();
+        // Linux shows a new process's environment only a moment after it started
+        let environ = format!("/proc/{}/environ", running.id());
+        let started = std::time::Instant::now();
+        while std::fs::read(&environ).unwrap().is_empty() {
+            assert!(started.elapsed().as_secs() < 10, "{environ} stays empty");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         let answer = rig.enable("game.exe", "opengl32", false, "");
         running.kill().unwrap();
         running.wait().unwrap();
