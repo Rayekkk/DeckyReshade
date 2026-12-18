@@ -7,7 +7,8 @@ DeckyKit-RS checkout next to this repository, from a checkout on a
 Linux file system (a Windows drive under WSL keeps no file modes):
 
 ```sh
-git archive 1.1.0 | tar -x -C ~/reshade-1.1.0   # the version in plugin.json set to the Rust build's (2.0.0)
+git archive 1.1.0 | tar -x -C ~/reshade-1.1.0   # the version in plugin.json set to the Rust build's (2.0.0),
+                                                # and ReShade 6.9.0 added to KNOWN in reshade_release.py
 python3.14 tests/diff/fixtures.py               # writes the cases into tests/diff/build/
 python3.14 ../DeckyKit-RS/tools/compare/diff.py tests/diff/build/main.json --python ~/reshade-1.1.0 --rust bin/backend-x86_64
 ```

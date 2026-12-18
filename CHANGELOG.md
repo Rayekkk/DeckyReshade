@@ -4,6 +4,10 @@ All notable changes to DeckyReshade, newest first.
 
 ## [2.0.0] - 2026-12-15
 
+### ✨ Added
+
+- **ReShade:** version 6.9.0. With **Latest**, every game set up gets it by itself; 6.8.0 can still be picked.
+
 ### 🔧 Changed
 
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.

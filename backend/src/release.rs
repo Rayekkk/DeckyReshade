@@ -31,7 +31,12 @@ use crate::py;
 
 const HOME_URL: &str = "https://reshade.me/";
 /// version -> SHA-256 of `ReShade_Setup_<version>.exe` and of `ReShade_Setup_<version>_Addon.exe`
-pub const KNOWN: [(&str, &str, &str); 6] = [
+pub const KNOWN: [(&str, &str, &str); 7] = [
+    (
+        "6.9.0",
+        "da0cd5c7b1e310e657458d69a88593249f5b484c3df925d81ed862a5e1bf175a",
+        "838cff900d7a3f43825ec53bdeb48cf16db0583096005b05d144f0336312bddc",
+    ),
     (
         "6.8.0",
         "207aea16205fbf952bc8fe1879966672454cf04002e7ad34237c7990a5b3c0b4",
@@ -424,7 +429,7 @@ mod tests {
 
     #[test]
     fn versions_read_as_in_python() {
-        assert_eq!(fallback(), "6.8.0");
+        assert_eq!(fallback(), "6.9.0");
         assert_eq!(versions().last(), Some(&"6.3.3"));
         assert_eq!(version_tuple(&json!(" 6.1_0.+2")).unwrap(), [6, 10, 2]);
         assert_eq!(
@@ -538,6 +543,8 @@ mod tests {
         );
         // the start of each installer's sum
         for (version, addon, sum) in [
+            ("6.9.0", false, "da0cd5c7"),
+            ("6.9.0", true, "838cff90"),
             ("6.8.0", false, "207aea16"),
             ("6.8.0", true, "afe4c8f1"),
             ("6.5.1", false, "c384e894"),
