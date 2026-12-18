@@ -176,7 +176,7 @@ fn canonical(digits: &str) -> String {
 }
 
 /// appid -> {name, target_dir, exe, api, bits, files: {name: sha256}, wine?: {prefix, exe, dll}, backups?: {name:
-/// sha256 of the game's own file set aside}, engine_ini?: {path, existed, mode, sha256}, theirs?: [names],
+/// sha256 of the game's own file set aside}, engine_ini?: {path, existed, mode, sha256}, theirs?: `[names]`,
 /// replacing?: {name: sha256 before the write under way}}
 ///
 /// It is the only record of what the plugin put into game folders. A damaged file comes back from its last-good
@@ -263,7 +263,7 @@ pub fn launch_options(api: &str) -> String {
     format!("WINEDLLOVERRIDES=\"d3dcompiler_47=n,b;{api}=n,b\" %command%")
 }
 
-/// The game's Proton prefix folder (compatdata/<appid>), "" before its first start. A Steam game's is in its own
+/// The game's Proton prefix folder (`compatdata/<appid>`), "" before its first start. A Steam game's is in its own
 /// library, a shortcut's in Steam's main one.
 pub fn wine_prefix(game: &Game, steam_root: &Path) -> String {
     let mut libraries = vec![];
@@ -562,7 +562,7 @@ fn with_values(text: &str, values: &Map<String, Value>) -> String {
     lines.join("\n") + "\n"
 }
 
-/// ReShade.ini with the AutoHDR add-on's switch on: [HDR] EnableHDR=1.
+/// ReShade.ini with the AutoHDR add-on's switch on: `[HDR] EnableHDR=1`.
 fn with_hdr(text: &str) -> String {
     let values = json!({"HDR": {"EnableHDR": "1"}});
     with_values(text, values.as_object().expect("an object"))

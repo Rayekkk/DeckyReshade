@@ -6,7 +6,7 @@
 //! (reshade_release.py).
 //!
 //! ReShade is not published on GitHub; its homepage links the current installer as
-//! /downloads/ReShade_Setup_<version>[_Addon].exe, and that link is the version check. The installer is a Windows
+//! `/downloads/ReShade_Setup_<version>[_Addon].exe`, and that link is the version check. The installer is a Windows
 //! program with a ZIP archive appended, which holds ReShade32.dll and ReShade64.dll. Each DLL is accepted only when
 //! its PE header says it is the 32- or 64-bit build its name claims.
 //!
@@ -30,7 +30,7 @@ use crate::games::machine_bits;
 use crate::py;
 
 const HOME_URL: &str = "https://reshade.me/";
-/// version -> SHA-256 of ReShade_Setup_<version>.exe and of ReShade_Setup_<version>_Addon.exe
+/// version -> SHA-256 of `ReShade_Setup_<version>.exe` and of `ReShade_Setup_<version>_Addon.exe`
 pub const KNOWN: [(&str, &str, &str); 6] = [
     (
         "6.8.0",
@@ -283,7 +283,7 @@ fn rmtree(path: &Path) {
     let _ = std::fs::remove_dir_all(path);
 }
 
-/// Download one ReShade build into root/<variant>/ unless it is there already. Only versions in KNOWN: anything
+/// Download one ReShade build into `root/<variant>/` unless it is there already. Only versions in KNOWN: anything
 /// else could not be checked.
 pub async fn fetch(root: &Path, version: &str, addon: bool, cancel: &Cancel) -> Result<(), Error> {
     let folder = root.join(variant(version, addon));

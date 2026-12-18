@@ -9,7 +9,7 @@
 //! Pages or GitHub releases of an author in AUTHORS; the others are shown with their status and a link.
 //!
 //! Engine-wide mods ("Multi-Game Mods": ENGINES) are offered only for the games their own tables list, as
-//! "<game> (<engine>)" with the table's note, and installed from here only where that game is working and its note
+//! `<game> (<engine>)` with the table's note, and installed from here only where that game is working and its note
 //! asks for nothing the plugin cannot do (BY_HAND). An Unreal Engine Extended game whose note starts with
 //! "Engine.ini" gets its HDR values (ENGINE_INI, or only those after "Only add") and the mod's Upgrade Path set to Off.
 //!

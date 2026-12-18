@@ -25,7 +25,7 @@ use crate::py;
 const LIST_URL: &str =
     "https://raw.githubusercontent.com/crosire/reshade-shaders/list/EffectPackages.ini";
 const LIST_HOSTS: &[&str] = &["raw.githubusercontent.com"];
-/// github.com/<repo>/archive/... redirects to codeload
+/// `github.com/<repo>/archive/...` redirects to codeload
 const ARCHIVE_HOSTS: &[&str] = &["github.com", "codeload.github.com"];
 const MAX_LIST: usize = 1 << 20;
 const MAX_ARCHIVE: usize = 256 << 20;
