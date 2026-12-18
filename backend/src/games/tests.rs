@@ -431,6 +431,36 @@ fn a_running_executable_is_marked_and_offered_first() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_running_executable_that_looks_like_a_launcher_is_still_offered_first() {
+    use crate::tests::Running;
+    let dir = Scratch::new("running-launcher");
+    for name in ["My Game.exe", "Other.exe", "Launcher.exe"] {
+        dir.file(name, pe(64, &[]));
+    }
+    let folder = basename(&s(&dir.0)).to_owned(); // no other test's game has it
+    let game = Game {
+        appid: 10,
+        name: "My Game".into(),
+        install_dir: s(&dir.0),
+        exe: Some("Other.exe".into()),
+        nonsteam: true,
+    };
+    let offered = || -> Vec<String> {
+        let (found, _) = inspect(&game);
+        found
+            .iter()
+            .map(|c| c["exe"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(score("Launcher.exe", 0, &game.name) < 0.0);
+    assert_eq!(offered(), ["Other.exe", "My Game.exe", "Launcher.exe"]);
+    let name = format!(r"S:\steamapps\common\{folder}\Launcher.exe");
+    let _running = Running::new(&name, ("X", "1"));
+    assert_eq!(offered(), ["Launcher.exe", "Other.exe", "My Game.exe"]);
+}
+
+#[test]
 fn a_quote_or_backslash_in_a_name_is_read_as_steam_wrote_it() {
     let steam = Scratch::new("names");
     std::fs::create_dir_all(steam.0.join("steamapps/common/Game")).unwrap();

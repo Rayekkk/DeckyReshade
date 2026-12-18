@@ -117,6 +117,44 @@ fn the_wiki_list_offers_only_files_from_known_authors() {
 }
 
 #[test]
+fn games_of_several_engine_sections_are_grouped_by_engine() {
+    let section = |engine: &str, file: &str, games: [&str; 2]| {
+        let [a, b] = games.map(|g| format!("| {g} | :white_check_mark: | |\n"));
+        format!(
+            "### {engine}\n[Snapshot](https://mqhaji.github.io/renodx/{file}.addon64)\n\n\
+             | Name | Status | Notes |\n| :--- | :--- | :--- |\n{a}{b}"
+        )
+    };
+    let text = [
+        "\n## Multi-Game Mods\n".to_owned(),
+        section("Unity Engine", "unity", ["Zeta", "Alpha"]),
+        section("Unreal Engine", "ue", ["Delta", "Beta"]),
+        section("Unity Engine", "unity2", ["Gamma", "Eta"]),
+    ]
+    .concat();
+    let mods = engine_mods(&text);
+    let seen: Vec<_> = mods
+        .iter()
+        .map(|m| {
+            let file = m["files"]["64"].as_str().unwrap().rsplit('/').next();
+            (name_of(m), m["engine"].as_str().unwrap(), file.unwrap())
+        })
+        .collect();
+    // engines in the order of ENGINES, the games of each in the wiki's
+    assert_eq!(
+        seen,
+        [
+            ("Delta (Unreal Engine)", "Unreal Engine", "ue.addon64"),
+            ("Beta (Unreal Engine)", "Unreal Engine", "ue.addon64"),
+            ("Zeta (Unity Engine)", "Unity Engine", "unity.addon64"),
+            ("Alpha (Unity Engine)", "Unity Engine", "unity.addon64"),
+            ("Gamma (Unity Engine)", "Unity Engine", "unity2.addon64"),
+            ("Eta (Unity Engine)", "Unity Engine", "unity2.addon64"),
+        ]
+    );
+}
+
+#[test]
 fn a_game_gets_the_mod_that_can_be_installed() {
     let mods = [
         json!({"name": "God of War", "files": {}}),

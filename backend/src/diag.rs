@@ -396,27 +396,32 @@ mod tests {
     /// The folder is read from the environment, so the test runs itself again in a process that has it set.
     #[test]
     fn without_a_log_from_decky_the_newest_in_the_folder_is_the_plugins() {
-        if std::env::var_os("RESHADE_TEST_CHILD").is_some() {
+        if let Some(newest) = std::env::var_os("RESHADE_TEST_CHILD") {
             let path = plugin_log_path();
-            assert_eq!(path.file_name(), Some("b.log".as_ref()), "{path:?}");
+            assert_eq!(path.file_name(), Some(newest.as_ref()), "{path:?}");
             return;
         }
         let dir = Scratch::new("log-folder");
-        for (name, time) in [("a.log", 10), ("b.log", 30), ("c.log", 20), ("d.txt", 40)] {
-            let file = std::fs::File::create(dir.0.join(name)).unwrap();
-            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(time);
-            file.set_modified(time).unwrap();
+        let logs = ["a.log", "b.log", "c.log"];
+        // each is the newest once: the folder may list them in any order
+        for newest in logs {
+            let times = logs.map(|name| (name, if name == newest { 30 } else { 10 }));
+            for (name, time) in times.into_iter().chain([("d.txt", 40)]) {
+                let file = std::fs::File::create(dir.0.join(name)).unwrap();
+                let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(time);
+                file.set_modified(time).unwrap();
+            }
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("without_a_log_from_decky_the_newest_in_the_folder_is_the_plugins")
+                .env_remove("DRL_PLUGIN_LOG")
+                .env_remove("DECKY_PLUGIN_LOG")
+                .env("DECKY_PLUGIN_LOG_DIR", &dir.0)
+                .env("RESHADE_TEST_CHILD", newest)
+                .output()
+                .unwrap();
+            assert!(run.status.success(), "{run:?}");
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(said.contains("1 passed"), "{said}"); // the name above is this test's
         }
-        let run = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("without_a_log_from_decky_the_newest_in_the_folder_is_the_plugins")
-            .env_remove("DRL_PLUGIN_LOG")
-            .env_remove("DECKY_PLUGIN_LOG")
-            .env("DECKY_PLUGIN_LOG_DIR", &dir.0)
-            .env("RESHADE_TEST_CHILD", "1")
-            .output()
-            .unwrap();
-        assert!(run.status.success(), "{run:?}");
-        let said = String::from_utf8_lossy(&run.stdout);
-        assert!(said.contains("1 passed"), "{said}"); // the name above is this test's
     }
 }
