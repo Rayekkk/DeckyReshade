@@ -375,4 +375,48 @@ mod tests {
         assert_eq!(log["errors"], json!(["last"]));
         assert!(log["warnings"].as_u64().unwrap() <= many as u64);
     }
+
+    #[test]
+    fn the_first_line_of_the_part_read_counts_only_when_it_is_whole() {
+        let start = "time | ERROR | first\n";
+        let warning = "x | WARN | w\n";
+        let many = (MAX_READ as usize - start.len()) / warning.len();
+        let mut text = format!("{start}{}", warning.repeat(many));
+        text += &"x".repeat(MAX_READ as usize - text.len());
+        let dir = Scratch::new("cut-log");
+        // the same bytes are read each time; with "12:00 " in front of them their first line is half of one
+        for (before, errors) in [("", json!(["first"])), ("12:00 ", json!([]))] {
+            dir.file(LOG, format!("{before}{text}"));
+            let log = reshade_log(&dir.0.to_string_lossy());
+            assert_eq!(log["errors"], errors, "{before:?}");
+            assert_eq!(log["warnings"], json!(many), "{before:?}");
+        }
+    }
+
+    /// The folder is read from the environment, so the test runs itself again in a process that has it set.
+    #[test]
+    fn without_a_log_from_decky_the_newest_in_the_folder_is_the_plugins() {
+        if std::env::var_os("RESHADE_TEST_CHILD").is_some() {
+            let path = plugin_log_path();
+            assert_eq!(path.file_name(), Some("b.log".as_ref()), "{path:?}");
+            return;
+        }
+        let dir = Scratch::new("log-folder");
+        for (name, time) in [("a.log", 10), ("b.log", 30), ("c.log", 20), ("d.txt", 40)] {
+            let file = std::fs::File::create(dir.0.join(name)).unwrap();
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(time);
+            file.set_modified(time).unwrap();
+        }
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("without_a_log_from_decky_the_newest_in_the_folder_is_the_plugins")
+            .env_remove("DRL_PLUGIN_LOG")
+            .env_remove("DECKY_PLUGIN_LOG")
+            .env("DECKY_PLUGIN_LOG_DIR", &dir.0)
+            .env("RESHADE_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(said.contains("1 passed"), "{said}"); // the name above is this test's
+    }
 }

@@ -198,6 +198,44 @@ impl Drop for Scratch {
     }
 }
 
+/// A process that waits until the value is dropped: a shell reading a pipe, so it also ends with the tests.
+#[cfg(unix)]
+pub(crate) struct Running(std::process::Child);
+
+#[cfg(unix)]
+impl Running {
+    /// `name`: what it is called in its command line; `var`: one more environment variable.
+    pub fn new(name: &str, var: (&str, &str)) -> Self {
+        use std::os::unix::process::CommandExt;
+        let child = std::process::Command::new("/bin/sh")
+            .arg0(name)
+            .args(["-c", "read x"])
+            .env(var.0, var.1)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let running = Self(child);
+        // Linux shows a new process's name and environment only a moment after it started
+        let started = std::time::Instant::now();
+        for (file, text) in [("cmdline", name), ("environ", var.1)] {
+            let path = format!("/proc/{}/{file}", running.0.id());
+            while !String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains(text) {
+                assert!(started.elapsed().as_secs() < 60, "{path} has no {text}");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        running
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Any JSON a damaged or foreign file can hold.
 pub(crate) fn any_json() -> impl Strategy<Value = Value> {
     let leaf = prop_oneof![

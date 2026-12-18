@@ -78,16 +78,29 @@ impl Dir {
             .to_vec()
     }
 
-    fn enable(&self, manifest: &mut Manifest) -> Result<(), Error> {
-        let game = Game {
-            appid: 70,
+    fn game(&self, appid: u64, folder: &str) -> Game {
+        Game {
+            appid,
             name: "Game".into(),
-            install_dir: self.text("game"),
+            install_dir: self.text(folder),
             exe: None,
             nonsteam: false,
-        };
-        let setup = Setup {
-            game: &game,
+        }
+    }
+
+    fn enable(&self, manifest: &mut Manifest) -> Result<(), Error> {
+        self.enable_as(manifest, &self.game(70, "game"), |_| {})
+    }
+
+    /// `change`: what differs from the usual setup.
+    fn enable_as<'a>(
+        &self,
+        manifest: &mut Manifest,
+        game: &'a Game,
+        change: impl FnOnce(&mut Setup<'a>),
+    ) -> Result<(), Error> {
+        let mut setup = Setup {
+            game,
             exe: "game.exe",
             api: "dxgi",
             bits: 64,
@@ -103,7 +116,25 @@ impl Dir {
             }),
             choices: json!({"autohdr": true}).as_object().unwrap().clone(),
         };
+        change(&mut setup);
         enable(manifest, &setup)
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.at(name)).unwrap()
+    }
+
+    /// Removes a file, also a read-only one.
+    fn remove(&self, name: &str) {
+        chmod(&self.at(name), 0o644).unwrap();
+        std::fs::remove_file(self.at(name)).unwrap();
+    }
+
+    fn write(&self, name: &str, data: &str) {
+        if self.at(name).exists() {
+            self.remove(name);
+        }
+        std::fs::write(self.at(name), data).unwrap();
     }
 
     fn files(&self, folder: &str) -> Vec<String> {
@@ -343,6 +374,370 @@ fn files_the_user_changed_stay_when_the_game_is_turned_off() {
     assert!(manifest.entries.is_empty());
 }
 
+const COMPILER_BACKUP: &str = "d3dcompiler_47.dll.deckyreshade-backup";
+const ENGINE_BACKUP: &str = "cfg/Engine.ini.deckyreshade-backup";
+
+#[test]
+fn a_game_set_up_for_another_program_or_api_is_turned_off_first() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    let (files, entries) = (dir.files("game"), manifest.entries.clone());
+    for (exe, api) in [("bin/game.exe", "dxgi"), ("game.exe", "d3d9")] {
+        let e = dir
+            .enable_as(&mut manifest, &dir.game(70, "game"), |s| {
+                (s.exe, s.api) = (exe, api);
+            })
+            .unwrap_err();
+        assert!(
+            e.message().contains("turn it off first"),
+            "{exe} {api}: {e}"
+        );
+        assert_eq!(dir.files("game"), files, "{exe} {api}");
+        assert_eq!(manifest.entries, entries, "{exe} {api}");
+    }
+}
+
+#[test]
+fn the_games_own_compiler_is_used_when_it_can_and_set_aside_when_not() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    let compiler = "game/d3dcompiler_47.dll";
+    let backup = format!("game/{COMPILER_BACKUP}");
+    dir.write(compiler, "has vs_5_1 in it");
+    dir.enable(&mut manifest).unwrap();
+    assert!(!dir.at(&backup).exists());
+    assert!(manifest.entries["70"]["files"].get(COMPILER).is_none());
+    assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [""; 0]);
+    assert_eq!(dir.read(compiler), "has vs_5_1 in it");
+
+    let old = "the game's own, too old";
+    dir.write(compiler, old);
+    // a file of the backup's name that is not a copy of the game's: both stay as they are
+    dir.write(&backup, "something else");
+    let e = dir.enable(&mut manifest).unwrap_err();
+    assert!(e.message().contains("leaving both alone"), "{e}");
+    assert_eq!(dir.read(&backup), "something else");
+    dir.remove(&backup);
+    dir.assert_off("refused");
+    // a copy is fine
+    dir.write(&backup, old);
+    dir.enable(&mut manifest).unwrap();
+    assert_eq!(dir.read(&backup), old);
+    assert_eq!(dir.read(compiler), "Microsoft's");
+    disable(&mut manifest, &json!(70)).unwrap();
+    dir.assert_off("off");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_dangling_link_in_place_of_our_file_stops_the_turn_on() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    dir.remove("game/dxgi.dll");
+    let dll = dir.at("game/dxgi.dll");
+    std::os::unix::fs::symlink("/nowhere", &dll).unwrap();
+    let e = dir.enable(&mut manifest).unwrap_err();
+    assert!(e.message().contains("dxgi.dll already exists"), "{e}");
+    assert_eq!(std::fs::read_link(&dll).unwrap(), Path::new("/nowhere"));
+}
+
+#[test]
+fn a_turn_on_writes_the_settings_the_preset_and_readable_files() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    let technique = "AdvancedAutoHDR@AdvancedAutoHDR.fx";
+    assert_eq!(
+        dir.read("game/ReShadePreset.ini"),
+        format!("Techniques={technique}\r\nTechniqueSorting={technique}\r\n")
+    );
+    let set_path = || read_ini(&dir.read("game/ReShade.ini"), "renodx", "Set_Path");
+    assert_eq!(set_path(), None);
+    let dll = dir.at("game/dxgi.dll");
+    chmod(&dll, 0o600).unwrap();
+    dir.enable_as(&mut manifest, &dir.game(70, "game"), |s| {
+        let settings = json!({"renodx": {"Set_Path": "0"}});
+        s.settings = settings.as_object().cloned();
+    })
+    .unwrap();
+    assert_eq!(set_path().as_deref(), Some("0"));
+    assert_eq!(mode_of(&dll).unwrap(), 0o644);
+}
+
+#[test]
+fn an_engine_ini_the_game_did_not_have_goes_again() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.remove("cfg/Engine.ini");
+    for by_the_player in [false, true] {
+        dir.enable(&mut manifest).unwrap();
+        assert_eq!(dir.read("cfg/Engine.ini"), "[Sys]\nr.HDR=1\n");
+        let meta = std::fs::metadata(dir.at("cfg/Engine.ini")).unwrap();
+        // Windows has no mode to write it with
+        assert!(cfg!(windows) || meta.permissions().readonly());
+        if by_the_player {
+            dir.remove("cfg/Engine.ini");
+        }
+        assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [""; 0]);
+        assert_eq!(dir.files("cfg"), [""; 0], "{by_the_player}");
+    }
+    // the player's since
+    dir.enable(&mut manifest).unwrap();
+    dir.write("cfg/Engine.ini", "mine");
+    assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [ENGINE_INI]);
+    assert_eq!(dir.read("cfg/Engine.ini"), "mine");
+}
+
+#[test]
+fn an_engine_ini_that_cannot_be_changed_safely_stops_the_turn_on() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write(ENGINE_BACKUP, "something else");
+    let e = dir.enable(&mut manifest).unwrap_err();
+    assert!(e.message().contains("leaving both alone"), "{e}");
+    assert_eq!(dir.read(ENGINE_BACKUP), "something else");
+    dir.remove(ENGINE_BACKUP);
+    dir.assert_off("refused");
+    // a copy left there is fine
+    dir.write(ENGINE_BACKUP, "[Core]\r\na=1\r\n");
+    dir.enable(&mut manifest).unwrap();
+    disable(&mut manifest, &json!(70)).unwrap();
+    dir.assert_off("off");
+    // there, but not ours to read (root reads anything)
+    #[cfg(unix)]
+    if !dk::fs::is_root() {
+        chmod(&dir.at("cfg/Engine.ini"), 0).unwrap();
+        let e = dir.enable(&mut manifest).unwrap_err();
+        let why = "could not change the game's Engine.ini";
+        assert!(e.message().contains(why), "{e}");
+        assert!(manifest.entries.is_empty());
+        chmod(&dir.at("cfg/Engine.ini"), 0o644).unwrap();
+        dir.assert_off("not readable");
+    }
+}
+
+#[test]
+fn an_engine_ini_without_its_copy_or_removed_by_the_player_loses_nothing() {
+    let original = "[Core]\r\na=1\r\n";
+    let ours = "[Core]\r\na=1\r\n\r\n[Sys]\r\nr.HDR=1\r\n";
+    // (the copy is gone, what the player made of the file: "" is removed, what is there in the end)
+    for (no_copy, player, after) in [
+        (false, ours, original),
+        (true, ours, ours),
+        (true, "mine", "mine"),
+        (false, "", original),
+    ] {
+        let at = format!("{no_copy} {player:?}");
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        assert_eq!(dir.read("cfg/Engine.ini"), ours, "{at}");
+        if no_copy {
+            dir.remove(ENGINE_BACKUP);
+        }
+        match player {
+            "" => dir.remove("cfg/Engine.ini"),
+            text => dir.write("cfg/Engine.ini", text),
+        }
+        assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [""; 0], "{at}");
+        assert_eq!(dir.read("cfg/Engine.ini"), after, "{at}");
+        assert_eq!(dir.files("cfg"), [ENGINE_INI], "{at}");
+    }
+}
+
+#[test]
+fn an_engine_ini_that_cannot_be_put_back_does_not_keep_the_rest_on() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    dir.remove("cfg/Engine.ini");
+    std::fs::create_dir_all(dir.at("cfg/Engine.ini/x")).unwrap(); // a folder in its place
+    assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [ENGINE_INI]);
+    assert_eq!(dir.files("game"), [COMPILER, "game.exe"]);
+    assert!(dir.manifest().entries.is_empty());
+    assert_eq!(dir.read(ENGINE_BACKUP), "[Core]\r\na=1\r\n");
+
+    // a record that does not say whether the game had one: nothing is guessed, and the game stays in the list
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    let ini = manifest.entries["70"]["engine_ini"].as_object_mut();
+    ini.unwrap().remove("existed");
+    let e = disable(&mut manifest, &json!(70)).unwrap_err();
+    assert_eq!(e.name(), "KeyError");
+    assert!(manifest.entry("70").is_some() && dir.manifest().entry("70").is_some());
+}
+
+#[test]
+fn a_compiler_the_game_put_back_itself_is_left_there() {
+    for (found, kept) in [
+        ("the game's own, too old", vec![]),
+        ("from an update", vec![COMPILER, COMPILER_BACKUP]),
+    ] {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        dir.write("game/d3dcompiler_47.dll", found);
+        assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), kept, "{found}");
+        assert_eq!(dir.read("game/d3dcompiler_47.dll"), found);
+        let backup = dir.at("game").join(COMPILER_BACKUP);
+        assert_eq!(backup.exists(), !kept.is_empty(), "{found}");
+    }
+}
+
+#[test]
+fn a_game_in_another_folder_has_no_say_in_this_ones_files() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    std::fs::create_dir(dir.at("game2")).unwrap();
+    dir.write("game/dxgi.dll", "ReShade v1"); // the user's, the same as ours
+    dir.enable(&mut manifest).unwrap();
+    dir.enable_as(&mut manifest, &dir.game(71, "game2"), |s| {
+        s.engine_ini = None
+    })
+    .unwrap();
+    let (files, entry) = (dir.files("game2"), manifest.entries["71"].clone());
+    assert!(entry["files"].get("dxgi.dll").is_some());
+    assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), ["dxgi.dll"]);
+    dir.remove("game/dxgi.dll");
+    dir.assert_off("70 off");
+    assert_eq!(dir.files("game2"), files);
+    assert_eq!(manifest.entries["71"], entry);
+}
+
+#[test]
+fn only_the_files_the_other_entry_uses_become_its_own() {
+    for hdr in [true, false] {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        // the same folder, without the add-on
+        dir.enable_as(&mut manifest, &dir.game(71, "game"), |s| {
+            s.sources.retain(|(n, _)| n != "AutoHDR.addon64");
+            (s.hdr, s.preset, s.engine_ini) = (hdr, None, None);
+            s.choices.insert("autohdr".into(), json!(hdr));
+        })
+        .unwrap();
+        assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [""; 0]);
+        let mut left = vec![COMPILER, COMPILER_BACKUP, "dxgi.dll", "game.exe"];
+        let mut own = vec![COMPILER, "dxgi.dll"];
+        if hdr {
+            left.insert(0, PRESET);
+            own.insert(0, PRESET);
+        }
+        assert_eq!(dir.files("game"), left, "hdr {hdr}");
+        let files = manifest.entries["71"]["files"].as_object().unwrap();
+        let mut names: Vec<&str> = files.keys().map(String::as_str).collect();
+        names.sort();
+        assert_eq!(names, own, "hdr {hdr}");
+        assert_eq!(disable(&mut manifest, &json!(71)).unwrap(), [""; 0]);
+        dir.assert_off(&format!("hdr {hdr}"));
+    }
+}
+
+#[test]
+fn a_wine_setting_at_the_edge_of_the_file_is_taken_back_alone() {
+    let dir = Scratch::new("registry-edges");
+    let prefix = s(&dir.0);
+    let ours = format!("{} 1\n\"opengl32\"=\"native,builtin\"", section("game.exe"));
+    for (text, after) in [
+        // last in the file, without a line end
+        (format!("WINE\n\n{ours}"), "WINE"),
+        // right below another line, which stays
+        (
+            format!("WINE\nx=1\n{ours}\n[Next] 1\ny=2\n"),
+            "WINE\nx=1\n[Next] 1\ny=2\n",
+        ),
+        // first in the file
+        (format!("{ours}\n\n[Next] 1\n"), "\n[Next] 1\n"),
+    ] {
+        let reg = dir.file("pfx/user.reg", &text);
+        assert!(!set_dll_override(&prefix, "game.exe", "opengl32").unwrap());
+        remove_dll_override(&prefix, "game.exe", "opengl32").unwrap();
+        assert_eq!(std::fs::read_to_string(reg).unwrap(), after, "{text}");
+    }
+    // the prefix was deleted, or cannot be read
+    let reg = dir.0.join("pfx/user.reg");
+    std::fs::remove_file(&reg).unwrap();
+    remove_dll_override(&prefix, "game.exe", "opengl32").unwrap();
+    std::fs::create_dir(&reg).unwrap();
+    assert!(remove_dll_override(&prefix, "game.exe", "opengl32").is_err());
+}
+
+#[test]
+#[cfg(unix)]
+fn only_a_process_that_runs_in_the_prefix_keeps_it_busy() {
+    use crate::tests::Running;
+    let dir = Scratch::new("busy-prefix");
+    std::fs::create_dir(dir.0.join("pfx")).unwrap();
+    let (prefix, pfx) = (s(&dir.0), s(&dir.0.join("pfx")));
+    let other = s(&dir.0.join("other"));
+    for (name, value, busy) in [
+        ("STEAM_COMPAT_DATA_PATH", &prefix, true),
+        ("WINEPREFIX", &pfx, true),
+        ("WINEPREFIX", &other, false),
+        ("SOME_OTHER_PATH", &prefix, false),
+        ("SOME_OTHER_PATH", &pfx, false),
+    ] {
+        let running = Running::new("sh", (name, value));
+        assert_eq!(prefix_in_use(&prefix), busy, "{name}={value}");
+        drop(running);
+        assert!(!prefix_in_use(&prefix), "{name}={value}, closed");
+    }
+}
+
+#[test]
+fn text_paths_join_and_split_as_in_python() {
+    for (a, b, want) in [
+        ("/a", "b", "/a/b"),
+        ("/a/", "b", "/a/b"),
+        ("/a", "/b", "/b"),
+        ("", "b", "b"),
+        ("/a", "", "/a/"),
+    ] {
+        assert_eq!(join(a, b), want, "{a:?} {b:?}");
+    }
+    for (path, want) in [
+        ("/a/b", "/a"),
+        ("/a//b", "/a"),
+        ("/a", "/"),
+        ("a", ""),
+        ("", ""),
+    ] {
+        assert_eq!(dirname(path), want, "{path:?}");
+    }
+}
+
+#[test]
+fn a_log_counts_from_two_seconds_before_the_start() {
+    let dir = Scratch::new("mtime");
+    let entry = json!({"target_dir": s(&dir.0)});
+    let loaded = |since| loaded_since(entry.as_object().unwrap(), since);
+    assert!(!loaded(0.0), "no log");
+    let written = 1_700_000_000.25;
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(written);
+    let log = std::fs::File::create(dir.0.join(LOG)).unwrap();
+    log.set_modified(time).unwrap();
+    drop(log);
+    assert_eq!(mtime(&dir.0.join(LOG)), Some(written));
+    for (since, want) in [(-100.0, true), (0.0, true), (2.0, true), (2.25, false)] {
+        assert_eq!(loaded(written + since), want, "{since}");
+    }
+}
+
+#[test]
+fn a_utf_16_text_cut_inside_a_character_shows_it() {
+    for (data, want) in [
+        (&b"\xff\xfea\0b"[..], "a\u{fffd}"),
+        (b"\xfe\xff\0a\0", "a\u{fffd}"),
+        (b"\xff\xfea\0b\0", "ab"),
+    ] {
+        assert_eq!(decode(data, "utf-16"), want, "{data:?}");
+    }
+}
+
 #[test]
 fn search_paths_above_every_section_join_ours_at_once() {
     for end in ["\n", "\r\n"] {
@@ -420,6 +815,10 @@ fn an_unreal_game_and_its_settings_are_found() {
     let make = |name: &str| std::fs::create_dir_all(dir.at(name)).unwrap();
     let root = dir.text("ue");
     assert_eq!(unreal_project(&root, "Proj/Binaries/Win64/P.exe"), "Proj");
+    assert_eq!(unreal_project(&root, r"a\Proj\Binaries\P.exe"), "Proj");
+    // first in the path: no folder holds it
+    assert_eq!(unreal_project(&root, "Binaries/Win64/P.exe"), "");
+    assert_eq!(unreal_project(&root, "Binaries/Binaries/P.exe"), "P.exe");
     for folder in ["Engine", "Proj"] {
         make(&format!("ue/{folder}/Binaries"));
         make(&format!("ue/{folder}/Content"));
@@ -493,6 +892,62 @@ fn a_game_moved_to_another_library_is_followed_there() {
     assert!(!to.join("common/Game/bin/opengl32.dll").exists());
     let reg = std::fs::read(to.join("compatdata/70/pfx/user.reg")).unwrap();
     assert_eq!(reg, b"WINE\n");
+}
+
+/// Where the record of an Engine.ini points after the game moved, by what became of its prefix.
+#[test]
+#[cfg(unix)]
+fn the_path_of_an_engine_ini_follows_a_prefix_that_moved() {
+    let ini = "pfx/drive_c/Engine.ini";
+    for (what, follows) in [
+        ("moved", true),
+        ("copied", false),  // the old file is still there
+        ("deleted", false), // nothing to point to
+        ("moved, the file elsewhere", false),
+    ] {
+        let (steam, card, mut manifest) = on_a_card();
+        let (from, to) = (card.join("steamapps"), steam.root.join("steamapps"));
+        let (old, new) = (from.join("compatdata/70"), to.join("compatdata/70"));
+        steam.file(&old.join(ini), b"x");
+        let recorded = match what {
+            "moved, the file elsewhere" => s(&steam.home.join("gone").join(ini)),
+            _ => s(&old.join(ini)),
+        };
+        manifest.entries["70"]["engine_ini"] = json!({"path": recorded, "sha256": ""});
+        for part in ["common/Game", "appmanifest_70.acf"] {
+            std::fs::rename(from.join(part), to.join(part)).unwrap();
+        }
+        match what {
+            "copied" => steam.file(&new.join("pfx/user.reg"), b"WINE\n"),
+            "deleted" => std::fs::remove_dir_all(&old).unwrap(),
+            _ => {
+                std::fs::create_dir_all(to.join("compatdata")).unwrap();
+                std::fs::rename(&old, &new).unwrap();
+            }
+        }
+        let games = crate::games::scan(&steam.root);
+        let changed = follow_moved(&mut manifest, &games, &steam.root).unwrap();
+        assert_eq!(changed.len(), 1, "{what}");
+        let want = if follows { s(&new.join(ini)) } else { recorded };
+        let saved = Manifest::open(steam.home.join("manifest.json"));
+        assert_eq!(saved.entries["70"]["engine_ini"]["path"], want, "{what}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn turning_off_forgets_a_deleted_game_and_refuses_one_whose_card_is_out() {
+    let (steam, card, mut manifest) = on_a_card();
+    let out = steam.home.join("card-out");
+    std::fs::rename(&card, &out).unwrap();
+    let e = disable(&mut manifest, &json!(70)).unwrap_err();
+    assert!(e.message().contains("is its SD card in?"), "{e}");
+    let saved = || Manifest::open(steam.home.join("manifest.json")).entries;
+    assert_eq!((manifest.entries.len(), saved().len()), (1, 1));
+    std::fs::rename(&out, &card).unwrap();
+    std::fs::remove_dir_all(card.join("steamapps/common/Game")).unwrap();
+    assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [""; 0]);
+    assert_eq!((manifest.entries.len(), saved().len()), (0, 0));
 }
 
 #[test]

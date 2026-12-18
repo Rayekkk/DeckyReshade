@@ -55,6 +55,63 @@ pub(crate) fn pe(bits: u32, imports: &[&str]) -> Vec<u8> {
     image
 }
 
+/// An image with its import table and the DLLs' names in two later sections, each with other addresses in memory than
+/// in the file; "" is the table's empty last entry.
+fn pe_in_sections(bits: u32, opt_len: usize, imports: &[&str]) -> Vec<u8> {
+    let dirs = if bits == 32 { 96 } else { 112 };
+    let (mut table, mut names) = (vec![], vec![0u8; 8]);
+    for name in imports {
+        let mut entry = [0u8; 20];
+        if !name.is_empty() {
+            entry[12..16].copy_from_slice(&(0x1200 + names.len() as u32).to_le_bytes());
+        }
+        table.extend(entry);
+        names.extend(name.bytes().chain([0]));
+    }
+    names.resize(0x100, 0);
+    let mut image = pe(bits, &[]);
+    image.truncate(0x40 + 24);
+    image[0x46] = 3;
+    image[0x54..0x56].copy_from_slice(&(opt_len as u16).to_le_bytes());
+    let mut opt = vec![0u8; opt_len.max(dirs + 16)];
+    opt[dirs + 8..dirs + 12].copy_from_slice(&0x1100u32.to_le_bytes());
+    image.extend(&opt[..opt_len]);
+    // size in memory, address, size in the file, place there: the table starts where the first section ends, and the
+    // names reach past their section's size in memory
+    for section in [
+        [0x80u32, 0x1000, 0x100, 0x200],
+        [0x100, 0x1100, 0x100, 0x400],
+        [8, 0x1200, 0x100, 0x300],
+    ] {
+        image.extend([0u8; 8]);
+        image.extend(section.iter().flat_map(|v| v.to_le_bytes()));
+        image.extend([0u8; 16]);
+    }
+    image.resize(0x300, 0);
+    [image, names, table].concat()
+}
+
+#[test]
+fn imports_are_found_in_any_section_and_end_where_their_table_does() {
+    let dir = Scratch::new("sections");
+    let read = |image: &[u8]| {
+        let info = pe_info(&dir.file("game.exe", image)).unwrap();
+        (info.bits, info.imports.into_iter().collect::<Vec<_>>())
+    };
+    for (bits, dirs) in [(32, 96), (64, 112)] {
+        let all = ["D3D9.dll", "kernel32.dll", "", "d3d12.dll"];
+        let image = |opt_len| pe_in_sections(bits, opt_len, &all);
+        let two = vec!["d3d9.dll".to_owned(), "kernel32.dll".to_owned()];
+        assert_eq!(read(&image(dirs + 128)), (bits, two));
+        // the shortest header that has the import table's place, and one a byte shorter
+        assert_eq!(read(&image(dirs + 16)).1.len(), 2);
+        assert_eq!(read(&image(dirs + 15)), (bits, vec![]));
+        // the file ends inside the table's second entry
+        let cut = &image(dirs + 128)[..0x400 + 39];
+        assert_eq!(read(cut), (bits, vec!["d3d9.dll".to_owned()]));
+    }
+}
+
 #[test]
 fn a_pe_header_and_imports_read_as_in_python() {
     let dir = std::env::temp_dir().join(format!("reshade-games-{}", std::process::id()));
@@ -85,6 +142,27 @@ fn executables_score_as_in_python() {
         535.0
     );
     assert_eq!(score("UnityCrashHandler64.exe", 1 << 20, "x"), -999.0);
+}
+
+#[test]
+fn each_rule_for_the_real_executable_counts_by_itself() {
+    for (exe, size, points) in [
+        ("a.exe", 0, 0.0),
+        ("a.exe", 3 << 20, 3.0),
+        ("b/c/a.exe", 0, -10.0),
+        ("a-shipping.exe", 0, 500.0),
+        // named after the game, in part or with more
+        ("Quest.exe", 0, 200.0),
+        ("Our Quest 2 DX11.exe", 0, 200.0),
+        ("ż.exe", 0, 0.0), // nothing to compare
+        ("a-launcher.exe", 0, -300.0),
+        ("x64Vk/a.exe", 0, -405.0),
+        ("a_vulkan.exe", 0, -400.0),
+        ("setup.exe", 0, -1000.0),
+    ] {
+        assert_eq!(score(exe, size, "Our Quest 2"), points, "{exe}, {size}");
+    }
+    assert_eq!(score("a.exe", 0, "日本"), 0.0);
 }
 
 #[test]
@@ -175,6 +253,21 @@ fn the_api_comes_from_the_game_files() {
             vec![(exe, plain()), ("UnityPlayer.dll", pe(64, &["d3d11.dll"]))],
             ("dxgi", "imports"),
         ),
+        // the renderer names the only API, or a newer one than the launcher
+        (
+            vec![
+                (exe, plain()),
+                ("UnityPlayer.dll", naming(plain(), "d3d11.dll")),
+            ],
+            ("dxgi", "strings"),
+        ),
+        (
+            vec![
+                (exe, naming(pe(64, &["opengl32.dll"]), "d3d9.dll")),
+                ("UnityPlayer.dll", naming(plain(), "d3d12.dll")),
+            ],
+            ("dxgi", "strings"),
+        ),
         // the engine is a DLL
         (
             vec![(exe, plain()), ("engine.dll", pe(64, &["d3d9.dll"]))],
@@ -211,6 +304,11 @@ fn the_library_is_every_game_and_nothing_else() {
     steam.app(&steam.root, 50, "Escape", "../../..");
     let apps = steam.root.join("steamapps");
     steam.file(&apps.join("appmanifest_60.acf"), b"\0\0\"appid\" \"6");
+    // good ones, not named as a manifest is
+    for (id, name) in [(1, "appmanifest_1.acf.tmp"), (2, "other.acf")] {
+        steam.app(&steam.root, id, name, "Beta");
+        std::fs::rename(apps.join(format!("appmanifest_{id}.acf")), apps.join(name)).unwrap();
+    }
     let exe = steam.home.join("Games/My Game/run.exe");
     steam.file(&exe, b"x");
     // above i32, as Steam's shortcut ids are
@@ -281,6 +379,55 @@ fn the_real_executable_is_offered_first() {
     // seen also in a folder that is not searched for executables
     std::fs::create_dir(dir.join("EasyAntiCheat")).unwrap();
     assert!(inspect(&game(None)).1);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_running_executable_is_marked_and_offered_first() {
+    use crate::tests::Running;
+    let dir = Scratch::new("running");
+    for name in ["My Game.exe", "Other.exe", "bin/Game.exe"] {
+        dir.file(name, pe(64, &[]));
+    }
+    let folder = basename(&s(&dir.0)).to_owned(); // no other test's game has it
+    let game = Game {
+        appid: 10,
+        name: "My Game".into(),
+        install_dir: s(&dir.0),
+        exe: Some("Other.exe".into()),
+        nonsteam: true,
+    };
+    let offered = || -> Vec<(String, bool)> {
+        let (found, _) = inspect(&game);
+        found
+            .iter()
+            .map(|c| {
+                let name = c["exe"].as_str().unwrap().to_owned();
+                (name, c.get("running") == Some(&json!(true)))
+            })
+            .collect()
+    };
+    let run = |folder: &str| {
+        let name = format!(r"S:\steamapps\common\{folder}\bin\GAME.exe");
+        Running::new(&name, ("X", "1"))
+    };
+    let order = |names: [(&str, bool); 3]| names.map(|(n, running)| (n.to_owned(), running));
+    let closed = order([
+        ("Other.exe", false),
+        ("My Game.exe", false),
+        ("bin/Game.exe", false),
+    ]);
+    let other = run(&format!("{folder}-2"));
+    assert_eq!(offered(), closed, "another game's Game.exe");
+    let running = run(&folder);
+    let open = order([
+        ("bin/Game.exe", true),
+        ("Other.exe", false),
+        ("My Game.exe", false),
+    ]);
+    assert_eq!(offered(), open);
+    drop((other, running));
+    assert_eq!(offered(), closed);
 }
 
 #[test]
