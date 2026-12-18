@@ -2,7 +2,7 @@
 # Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 # Copyright (c) 2026 Rayek
 
-"""Minimal Windows PE files for tests: the header fields and import table reshade_games reads, nothing more."""
+"""Minimal Windows PE files for tests: the header fields and import table backend/src/games.rs reads, nothing more."""
 
 import struct
 

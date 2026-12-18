@@ -143,7 +143,8 @@ def library(home):
     acf(steam, 700, "Hades Unity", "HadesU")
     write(common / "HadesU/HadesU.exe", make_pe(64, ["UnityPlayer.dll"]))
     write(common / "HadesU/UnityPlayer.dll", make_pe(64, ["OPENGL32.dll"], b"..D3D11.DLL.."))
-    # the game's own files where ReShade goes: set aside and put back
+    # the game's own files where ReShade goes: a DLL is a refusal, the compiler is set aside and put back, ReShade.ini is
+    # changed in place and stays
     write(common / "HadesU/dxgi.dll", make_pe(64, ["KERNEL32.dll"], b"the game's dxgi"), 0o755)
     write(common / "Gamma/ReShade.ini", "[GENERAL]\nPresetPath=.\\mine.ini\n", 0o640)
     write(common / "Gamma/d3dcompiler_47.dll", b"the game's compiler", 0o444)
@@ -237,7 +238,6 @@ def main_case():
     home = base / "home"
     library(home)
     data(home)
-    shaders_ini = []
     enable = [
         call("enable_game", 100, "alpha.exe", "d3d11", True, ""),
         call("enable_game", 200, "Binaries/Win32/AliceMadness.exe", "d3d9", False, ""),
@@ -277,7 +277,7 @@ def main_case():
         {"lifecycle": "unload"},
         call("update_reshade"),
         call("get_state"),
-    ] + shaders_ini)
+    ])
     # the same without turning the games off: the files left in the game folders are compared, the record of games
     # set up by its text (the time each was turned on left out)
     case("enabled", "main", [call("scan_games"), *enable, call("get_state")],

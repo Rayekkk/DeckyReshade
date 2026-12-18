@@ -21,9 +21,10 @@ compilers and AutoHDR add-on (checked by their SHA-256) and the RenoDX wiki's li
 - `main`: a library with Direct3D 9/11/12, OpenGL and Vulkan games, a Unity game, an Unreal game, a native game, a
   shortcut, Steam's tools and a manifest that leads out of the library; every method with missing, extra and
   wrong arguments, every refusal, games turned on (AutoHDR, the Wine setting, a game's own Wine setting left alone,
-  a game's own DLL, compiler and ReShade.ini set aside), turned on again unchanged and with another API, the version
-  and settings switched, launch options instead of Wine, sessions judged (missed twice), logs, Remove downloaded
-  files refused, every game turned off (the folders and prefixes end as they started), unload.
+  a game's own DLL refused, its compiler set aside and put back, its ReShade.ini changed in
+  place), turned on again unchanged and with another API, the version and settings switched, launch options instead
+  of Wine, sessions judged (missed twice), logs, Remove downloaded files refused, every game turned off (only
+  ReShade.ini and the presets stay), unload.
 - `enabled`: the same games turned on and left so: the files in the game folders and prefixes are compared. The
   record of games set up holds the time each was turned on, so there files are compared by their text with that
   time left out.
