@@ -316,13 +316,14 @@ def recovered_case():
     data(home)
     settings = home / "homebrew/settings" / NAME
     target = HOME / STEAM / "steamapps/common/Alpha"
+    game = home / STEAM / "steamapps/common/Alpha"
     # set up by 1.1.0, then the user swapped its d3d11.dll for another: that one stays
     ours = make_pe(64, [], b"6.8.0-addon")
-    write(target / "d3d11.dll", b"the user's own d3d11", 0o644)
-    write(target / "d3dcompiler_47.dll", cached("d3dcompiler_47.64.dll"), 0o644)
-    write(target / "ReShade.log", "x | INFO | ReShade version '6.8.0' \nx | ERROR | effect failed\n", 0o644)
+    write(game / "d3d11.dll", b"the user's own d3d11", 0o644)
+    write(game / "d3dcompiler_47.dll", cached("d3dcompiler_47.64.dll"), 0o644)
+    write(game / "ReShade.log", "x | INFO | ReShade version '6.8.0' \nx | ERROR | effect failed\n", 0o644)
     good = {"100": {"name": "Alpha Centauri", "install_dir": str(target), "target_dir": str(target),
-                    "exe": "alpha.exe", "bits": 64, "api": "d3d11", "wine": None,
+                    "exe": "alpha.exe", "bits": 64, "api": "d3d11",
                     "files": {"d3d11.dll": hashlib.sha256(ours).hexdigest(),
                               "d3dcompiler_47.dll": PINNED["d3dcompiler_47.64.dll"][1]},
                     "enabled_at": "2026-12-01T10:00:00Z"},

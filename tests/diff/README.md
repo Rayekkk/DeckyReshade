@@ -45,7 +45,7 @@ last-good copy), whose `fetched_at` is a time; its mods were compared once by ha
 `save_report` is not in a case: the report holds the plugin's log and the time.
 
 In `main` and `enabled` one difference is intended: the game's own `ReShade.ini` (Gamma) keeps its mode, which 1.1.0 set to
-0644.
+0644. In `recovered` too: `get_game` lists the swapped DLL in `others`.
 
 Known differences from 1.1.0, not in the cases:
 
@@ -56,7 +56,7 @@ Known differences from 1.1.0, not in the cases:
 - A game's `ReShade.ini` with search paths above every section and no `[GENERAL]` gets ours added to them at once; 1.1.0
   wrote the key a second time. Only `\n`, `\r\n` and `\r` end a line of `ReShade.ini` and `Engine.ini`; 1.1.0 also split
   lines at U+000B, U+000C, U+001C to U+001E, U+0085, U+2028 and U+2029.
-- Another ReShade in the place of the plugin's has its own refusal, `get_game` lists it in `others`, and `enable_game`
+- Another ReShade in the place of the plugin's has its own refusal, `get_game` lists such a DLL in `others`, and `enable_game`
   takes `replace` to set it aside; a version switch names the games it left alone because of it. 1.1.0 refused it like any
   other file and skipped such a game without a word.
 - A comma in a folder name in the search paths of `ReShade.ini` stays written as `,,`, as ReShade does it, in the user's
