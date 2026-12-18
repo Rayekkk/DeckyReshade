@@ -479,3 +479,345 @@ fn a_game_is_forgotten_when_uninstalled_not_when_its_card_is_out() {
     let reg = std::fs::read(card.join("steamapps/compatdata/70/pfx/user.reg")).unwrap();
     assert_eq!(reg, b"WINE\n");
 }
+
+// ---- generated files ----
+
+use crate::tests::{Scratch, any_json, cases};
+use proptest::collection::vec;
+use proptest::option;
+use proptest::prelude::*;
+use proptest::sample::{Index, select};
+
+/// Lines of one registry key: values with any bytes, Wine's time stamp.
+fn key_lines() -> impl Strategy<Value = Vec<Vec<u8>>> {
+    let byte = any::<u8>().prop_filter("ends the line", |b| *b != b'\n');
+    let value = ("[a-z0-9*]{1,8}", vec(byte, 0..12))
+        .prop_map(|(name, rest)| [format!("\"my{name}\"=").as_bytes(), &rest].concat());
+    vec(
+        prop_oneof![4 => value, 1 => Just(b"#time=1db5a0e".to_vec())],
+        0..4,
+    )
+}
+
+/// The lines of `part` are all in `whole`, in their order.
+fn in_order<T: PartialEq>(part: &[T], whole: &[T]) -> bool {
+    let mut rest = whole.iter();
+    part.iter().all(|l| rest.any(|w| w == l))
+}
+
+/// An INI's lines, the keys the plugin sets among them.
+fn ini_lines() -> impl Strategy<Value = Vec<String>> {
+    let sections = [
+        "[GENERAL]",
+        " [general] ",
+        "[HDR]",
+        "[hdr]",
+        "[Other]",
+        "[Sys",
+        "[]",
+    ];
+    let key = "EnableHDR|enablehdr|r\\.x|R\\.X|EffectSearchPaths|TextureSearchPaths|[A-Za-zż]{1,5}";
+    let value = r"([a-z:\\*]{0,6},?){0,3}";
+    vec(
+        prop_oneof![
+            2 => select(sections.to_vec()).prop_map(str::to_owned),
+            4 => (key, " ?= ?", value).prop_map(|(k, eq, v)| format!("{k}{eq}{v}")),
+            1 => "[;#] ?EnableHDR=0|no value here",
+            1 => Just(String::new()),
+        ],
+        0..14,
+    )
+}
+
+/// What a program reading the INI finds: the first such key of the first such section, case ignored.
+fn read_ini(text: &str, section: &str, key: &str) -> Option<String> {
+    let lower = |t: &str| t.trim().to_lowercase();
+    let header = format!("[{}]", lower(section));
+    let mut lines = text.lines().skip_while(|l| lower(l) != header);
+    lines.next()?;
+    lines
+        .take_while(|l| !l.trim().starts_with('['))
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, _)| lower(k) == lower(key))
+        .map(|(_, v)| v.to_owned())
+}
+
+fn set_values() -> Map<String, Value> {
+    let values = json!({"HDR": {"EnableHDR": "1"}, "/Script/Engine.X": {"r.x": "3", "r.y": "0"}});
+    values.as_object().unwrap().clone()
+}
+
+/// One game as the plugin records it, with text of any kind.
+fn game_entry() -> impl Strategy<Value = Value> {
+    let text = any::<String>;
+    let files = vec((text(), "[0-9a-f]{64}"), 0..3);
+    (text(), text(), any::<bool>(), files, any::<[bool; 3]>()).prop_map(
+        |(name, dir, wide, files, [wine, backups, ini])| {
+            let files: Map<String, Value> = files.into_iter().map(|(n, d)| (n, json!(d))).collect();
+            let mut e = json!({"name": name, "target_dir": dir, "files": files, "exe": "a/x.exe",
+                               "api": "dxgi", "bits": if wide { 64 } else { 32 }});
+            if wine {
+                e["wine"] = json!({"prefix": dir, "exe": "x.exe", "dll": "opengl32"});
+            }
+            if backups {
+                e["backups"] = json!(files);
+            }
+            if ini {
+                e["engine_ini"] = json!({"path": dir, "existed": true, "mode": null, "sha256": ""});
+            }
+            e
+        },
+    )
+}
+
+fn games_set_up() -> impl Strategy<Value = Value> {
+    vec((any::<u32>(), game_entry()), 1..4)
+        .prop_map(|g| Value::Object(g.into_iter().map(|(id, e)| (id.to_string(), e)).collect()))
+}
+
+proptest! {
+    #![proptest_config(cases(64))]
+
+    #[test]
+    fn a_wine_setting_comes_and_goes_without_a_trace(
+        exe in r"[A-Za-z0-9_ .+()-]{1,10}\.exe",
+        dll in select(WINE_APIS.to_vec()),
+        before in vec(key_lines(), 0..3),
+        own in option::of(key_lines()),
+        there in select(vec![None, None, Some("native,builtin"), Some("builtin"), Some("")]),
+        after in vec(key_lines(), 0..3),
+        blank in any::<bool>(),
+    ) {
+        let mut text = b"WINE REGISTRY Version 2\n;; All keys relative to \\\\User\n\n".to_vec();
+        let mut put = |header: String, lines: &[Vec<u8>]| {
+            text.extend(format!("{header} 1700000000\n").bytes());
+            text.extend(lines.iter().flat_map(|l| [&l[..], b"\n"].concat()));
+            text.extend(if blank { &b"\n"[..] } else { b"" });
+        };
+        // the same setting for a program of a longer name, and for all programs
+        let ours = format!("\"{dll}\"=\"native,builtin\"").into_bytes();
+        put(section(&format!("a{exe}")), std::slice::from_ref(&ours));
+        put("[Software\\\\Wine\\\\DllOverrides]".into(), std::slice::from_ref(&ours));
+        for lines in &before {
+            put("[Software\\\\Before]".into(), lines);
+        }
+        if let Some(own) = &own {
+            let mut lines = own.clone();
+            lines.push(b"\"other\"=\"native\"".to_vec());
+            lines.extend(there.map(|v| format!("\"{dll}\"=\"{v}\"").into_bytes()));
+            put(section(&exe).to_uppercase(), &lines); // Wine ignores case
+        }
+        for lines in &after {
+            put("[Software\\\\After]".into(), lines);
+        }
+        let dir = Scratch::new("registry");
+        let reg = dir.file("pfx/user.reg", &text);
+        let prefix = s(&dir.0);
+        let set = set_dll_override(&prefix, &exe, dll);
+        match there.filter(|_| own.is_some()) {
+            Some("native,builtin") => prop_assert!(!set.unwrap()),
+            Some(_) => prop_assert!(set.is_err()),
+            None => {
+                prop_assert!(set.unwrap());
+                let lines = registry(&prefix).unwrap();
+                let (start, end) = find_section(&lines, &exe).unwrap();
+                prop_assert!(lines[start + 1..end].contains(&ours));
+                let old: Vec<Vec<u8>> = text.split(|b| *b == b'\n').map(<[u8]>::to_vec).collect();
+                prop_assert!(in_order(&old, &lines));
+                prop_assert!(!set_dll_override(&prefix, &exe, dll).unwrap(), "added once");
+                remove_dll_override(&prefix, &exe, dll).unwrap();
+            }
+        }
+        let now = std::fs::read(&reg).unwrap();
+        prop_assert!(now == text, "{}", String::from_utf8_lossy(&now));
+    }
+
+    #[test]
+    fn a_damaged_registry_keeps_its_bytes(
+        data in vec(prop_oneof![select(b"\n\n[]\"=#\\\r".to_vec()), any::<u8>()], 0..80),
+        bad in "[a-z]{0,4}[\"\\\\\\]\n/:é][a-z]{0,4}\\.exe",
+    ) {
+        let dir = Scratch::new("bad-registry");
+        let reg = dir.file("pfx/user.reg", &data);
+        let prefix = s(&dir.0);
+        prop_assert!(set_dll_override(&prefix, &bad, "d3d10").is_err());
+        remove_dll_override(&prefix, "game.exe", "d3d10").unwrap();
+        prop_assert!(std::fs::read(&reg).unwrap() == data);
+        prop_assert!(set_dll_override(&prefix, "game.exe", "d3d10").unwrap());
+        remove_dll_override(&prefix, "game.exe", "d3d10").unwrap();
+        let after = std::fs::read(&reg).unwrap();
+        // at most the line end its last line did not have
+        prop_assert!(after == data || after == [&data[..], b"\n"].concat(), "{after:?}");
+    }
+
+    #[test]
+    fn the_list_of_games_is_read_back_as_it_was_saved(
+        games in games_set_up(),
+        cut in any::<Index>(),
+    ) {
+        let dir = Scratch::new("manifest");
+        let text = games.to_string();
+        let path = dir.file("manifest.json", &text);
+        let shown = |m: &Manifest| Value::Object(m.entries.clone()).to_string();
+        let manifest = Manifest::open(path.clone());
+        prop_assert_eq!((manifest.problem.as_str(), shown(&manifest)), ("", text.clone()));
+        manifest.save().unwrap();
+        prop_assert_eq!(shown(&Manifest::open(path.clone())), text.clone());
+        // cut off: back from its last-good copy
+        std::fs::write(&path, &text.as_bytes()[..cut.index(text.len())]).unwrap();
+        let manifest = Manifest::open(path);
+        prop_assert_eq!((manifest.problem.as_str(), shown(&manifest)), ("", text));
+        prop_assert!(!manifest.recovered.is_empty());
+    }
+
+    /// The only record of what is in the game folders: nothing is saved over one that cannot be read.
+    #[test]
+    fn a_list_of_games_with_one_bad_entry_is_left_as_it_is(
+        mut games in games_set_up(),
+        bad in any_json(),
+        field in option::of(select(vec![
+            "name", "target_dir", "exe", "api", "bits", "files", "wine", "backups", "engine_ini",
+        ])),
+        id in "[a-z-]?",
+        cut in any::<Option<Index>>(),
+    ) {
+        let mut entry = json!({"name": "n", "target_dir": "/g", "exe": "x.exe", "api": "dxgi",
+                               "bits": 64, "files": {}});
+        match field {
+            // no field takes a list
+            Some(field) => {
+                entry[field] = json!([bad]);
+                games["70"] = entry;
+            }
+            None if id.is_empty() => games["70"] = json!([bad]),
+            None => games[format!("{id}70")] = entry,
+        }
+        let mut data = games.to_string().into_bytes();
+        if let Some(cut) = cut {
+            data.truncate(1 + cut.index(data.len() - 1)); // an empty file is a first install's
+        }
+        let dir = Scratch::new("bad-manifest");
+        let path = dir.file("manifest.json", &data);
+        let manifest = Manifest::open(path.clone());
+        prop_assert!(!manifest.problem.is_empty() && manifest.entries.is_empty());
+        prop_assert!(manifest.save().is_err());
+        prop_assert!(std::fs::read(path).unwrap() == data);
+    }
+}
+
+proptest! {
+    #![proptest_config(cases(16))]
+
+    /// Whatever the game's and the user's INI files hold, down to a byte order mark alone.
+    #[test]
+    fn turning_off_gives_any_engine_ini_back(
+        mark in select(vec![&b""[..], b"\xff\xfe", b"\xfe\xff", b"\xef\xbb\xbf"]),
+        engine in vec(any::<u8>(), 0..60),
+        reshade in vec(any::<u8>(), 0..60),
+    ) {
+        let dir = Dir::new();
+        let engine = [mark, &engine].concat();
+        std::fs::write(dir.at("cfg/Engine.ini"), &engine).unwrap();
+        std::fs::write(dir.at("game/ReShade.ini"), &reshade).unwrap();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        let ini = std::fs::read_to_string(dir.at("game/ReShade.ini")).unwrap();
+        prop_assert_eq!(read_ini(&ini, "HDR", "EnableHDR"), Some("1".to_owned()));
+        disable(&mut manifest, &json!(70)).unwrap();
+        prop_assert!(std::fs::read(dir.at("cfg/Engine.ini")).unwrap() == engine);
+    }
+}
+
+proptest! {
+    #![proptest_config(cases(256))]
+
+    #[test]
+    fn text_comes_back_from_every_encoding(
+        chars in vec(any::<char>(), 0..20),
+        bytes in vec(any::<u8>(), 0..40),
+    ) {
+        let text: String = chars.into_iter().collect();
+        let big: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        prop_assert_eq!(&super::decode(&[b"\xfe\xff", &big[..]].concat(), "utf-16"), &text);
+        for (encoding, mark) in [
+            ("utf-16", &b"\xff\xfe"[..]),
+            ("utf-16", b"\xfe\xff"),
+            ("utf-8-sig", b"\xef\xbb\xbf"),
+            ("utf-8", b""),
+        ] {
+            prop_assert_eq!(&super::decode(&encode(&text, encoding), encoding), &text);
+            // damaged or cut: readable, and from then on the same
+            let read = super::decode(&[mark, &bytes].concat(), encoding);
+            prop_assert_eq!(super::decode(&encode(&read, encoding), encoding), read);
+        }
+    }
+
+    #[test]
+    fn ini_values_are_set_once_and_the_rest_stays(
+        lines in ini_lines(),
+        end in select(vec!["\n", "\r\n"]),
+    ) {
+        let values = set_values();
+        let out = with_values(&lines.join(end), &values);
+        for (section, keys) in &values {
+            for (key, value) in keys.as_object().unwrap() {
+                let found = read_ini(&out, section, key);
+                prop_assert_eq!(found.as_deref(), value.as_str(), "{}", out);
+            }
+        }
+        prop_assert_eq!(&with_values(&out, &values), &out);
+        let name = |l: &str| l.split('=').next().unwrap().trim().to_lowercase();
+        let set = ["enablehdr", "r.x", "r.y"];
+        let mut kept: Vec<&str> = lines.iter().map(String::as_str).collect();
+        kept.retain(|l| !l.is_empty() && !set.contains(&name(l).as_str()));
+        prop_assert!(in_order(&kept, &out.lines().collect::<Vec<_>>()), "{}", out);
+    }
+
+    /// Every key is in a section, as ReShade writes them.
+    #[test]
+    fn our_shader_folders_join_the_users(
+        mut lines in ini_lines(),
+        end in select(vec!["\n", "\r\n"]),
+    ) {
+        lines.insert(0, "[ADDON]".into());
+        let out = with_shader_paths(&lines.join(end), "/s");
+        prop_assert_eq!(&with_shader_paths(&out, "/s"), &out);
+        let before: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let after: Vec<&str> = out.lines().collect();
+        for (key, ours) in search_paths("/s") {
+            let paths = |lines: &[&str]| -> Vec<String> {
+                let lists = lines.iter().filter_map(|l| l.trim().split_once('='));
+                let lists = lists.filter(|(k, _)| *k == key).flat_map(|(_, v)| v.split(','));
+                lists.filter(|p| !p.is_empty()).map(str::to_owned).collect()
+            };
+            let mut found = paths(&after);
+            prop_assert!(found.contains(&ours), "{out}");
+            found.retain(|p| *p != ours);
+            prop_assert_eq!(found, paths(&before));
+        }
+        let mut kept = before;
+        kept.retain(|l| !l.is_empty() && !l.contains("SearchPaths"));
+        prop_assert!(in_order(&kept, &after), "{out}");
+    }
+
+    #[test]
+    fn any_text_takes_the_values_once(
+        chars in vec(
+            prop_oneof![select("[]=\n\r;GHDR ".chars().collect::<Vec<_>>()), any::<char>()],
+            0..60,
+        ),
+    ) {
+        let text: String = chars.into_iter().collect();
+        let out = with_values(&text, &set_values());
+        prop_assert_eq!(with_values(&out, &set_values()), out);
+        let out = with_shader_paths(&text, "/s");
+        prop_assert_eq!(with_shader_paths(&out, "/s"), out);
+    }
+}
+
+#[test]
+fn a_list_of_games_nested_without_end_is_refused() {
+    let dir = Scratch::new("deep-manifest");
+    let path = dir.file("manifest.json", format!("{{\"70\":{}", "[".repeat(200_000)));
+    assert!(!Manifest::open(path).problem.is_empty());
+}

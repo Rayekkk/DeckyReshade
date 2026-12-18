@@ -29,6 +29,7 @@ zip = { version = "9.9", default-features = false, features = ["deflate-flate2"]
 [dev-dependencies]
 # dk::fs::fault, dk::steam::fake
 deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["steam", "testing"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

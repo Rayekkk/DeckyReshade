@@ -2,6 +2,9 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 use super::*;
 
+use proptest::collection::vec;
+use proptest::prelude::*;
+
 #[cfg(unix)] // game paths are Linux ones
 mod calls;
 
@@ -141,4 +144,87 @@ fn the_build_is_not_switched_back_while_it_is_being_switched() {
     );
     assert_eq!(reshade.setting("addon"), json!(false));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// How the generated tests run: no regression files in the repository, fewer cases where each one writes files.
+pub(crate) fn cases(cases: u32) -> ProptestConfig {
+    ProptestConfig {
+        cases,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    }
+}
+
+/// An empty folder of its own, gone with the value.
+pub(crate) struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn new(name: &str) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("reshade-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    /// Writes a file, its folders made; returns its path.
+    pub fn file(&self, name: &str, data: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Any JSON a damaged or foreign file can hold.
+pub(crate) fn any_json() -> impl Strategy<Value = Value> {
+    let leaf = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::from),
+        any::<i64>().prop_map(Value::from),
+        any::<f64>().prop_map(Value::from),
+        any::<String>().prop_map(Value::from),
+    ];
+    leaf.prop_recursive(3, 16, 4, |inner| {
+        let map = vec(("name|files|64|32|[a-z]{0,3}", inner.clone()), 0..4);
+        prop_oneof![
+            vec(inner, 0..4).prop_map(Value::from),
+            map.prop_map(|m| Value::Object(m.into_iter().collect())),
+        ]
+    })
+}
+
+proptest! {
+    #![proptest_config(cases(32))]
+
+    #[test]
+    fn a_saved_renodx_list_keeps_only_files_of_known_authors(
+        mut mods in vec(any_json(), 0..4),
+        known in any::<bool>(),
+        foreign in any_json(),
+    ) {
+        let author = if known { "mqhaji" } else { "eve" };
+        let url = format!("https://{author}.github.io/renodx/renodx-x.addon64");
+        mods.push(json!({"name": "Game", "files": {"64": url, "32": foreign}}));
+        let (dir, reshade) = with_addon_build("saved-list");
+        std::fs::write(reshade.renodx_path(), json!({"mods": mods}).to_string()).unwrap();
+        reshade.start().unwrap();
+        let saved = reshade.renodx.borrow()["mods"].as_array().unwrap().clone();
+        std::fs::remove_dir_all(dir).unwrap();
+        prop_assert_eq!(saved.len(), mods.len());
+        for m in saved.iter().filter(|m| m.is_object()) {
+            let files = m["files"].as_object().unwrap();
+            prop_assert!(files.values().all(renodx::trusted), "{}", m);
+        }
+        let last = if known { json!({"64": url}) } else { json!({}) };
+        prop_assert_eq!(&saved[mods.len() - 1]["files"], &last);
+    }
 }

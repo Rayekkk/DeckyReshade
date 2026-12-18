@@ -274,4 +274,105 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(os_release(Path::new("/nonexistent")), "unknown");
     }
+
+    use crate::tests::{Scratch, cases};
+    use proptest::collection::vec;
+    use proptest::option;
+    use proptest::prelude::*;
+    use proptest::sample::{Index, select};
+
+    /// A log line's level and message.
+    fn logged() -> impl Strategy<Value = (&'static str, String)> {
+        let hdr = select(vec![
+            "[AutoHDR] no HDR support",
+            "[AutoHDR] loaded",
+            "[AutoHDR] DXGI swapchain colour space DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 set",
+        ]);
+        let message = prop_oneof![4 => "m[ -~ż]{0,12}[a-d|]", 1 => hdr.prop_map(str::to_owned)];
+        (select(vec!["ERROR", "WARN", "INFO", "DEBUG"]), message)
+    }
+
+    proptest! {
+        #![proptest_config(cases(64))]
+
+        #[test]
+        fn a_log_gives_its_last_errors_and_counts_its_warnings(
+            lines in vec((logged(), option::of("[a-z ]{0,8}\\|?[a-z ]{0,8}")), 0..14),
+            version in "[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,2}",
+            cut in any::<Index>(),
+            bytes in vec(any::<u8>(), 0..200),
+        ) {
+            let start = "Initializing crosire's ReShade version";
+            let mut text = format!("11:00 [1] | INFO  | {start} '{version}.9' (64-bit)\r\n");
+            let mut errors: Vec<&str> = vec![];
+            for ((level, message), junk) in &lines {
+                // a line of another form between them
+                if let Some(junk) = junk {
+                    text += &format!("{junk}\r\n");
+                }
+                text += &format!("11:00 [1] | {level:5} | {message}\r\n");
+                if *level == "ERROR" && !errors.contains(&message.as_str()) {
+                    errors.push(message);
+                }
+            }
+            let dir = Scratch::new("log");
+            let folder = dir.0.to_string_lossy().into_owned();
+            dir.file(LOG, &text);
+            let log = reshade_log(&folder);
+            prop_assert_eq!(&log["version"], &version);
+            prop_assert_eq!(&log["errors"], &json!(errors[errors.len().saturating_sub(5)..]));
+            let warnings = lines.iter().filter(|l| l.0.0 == "WARN").count();
+            prop_assert_eq!(&log["warnings"], &json!(warnings));
+            let said = |part: &str| lines.iter().any(|l| l.0.1.contains(part));
+            let autohdr = match () {
+                () if said("P2020 set") => "on",
+                () if said("no HDR support") => "no_hdr",
+                () if said("[AutoHDR]") => "off",
+                () => "",
+            };
+            prop_assert_eq!(&log["autohdr"], autohdr);
+            for data in [&text.as_bytes()[..cut.index(text.len())], &bytes] {
+                let path = dir.file(LOG, data);
+                prop_assert_eq!(&reshade_log(&folder)["found"], true);
+                prop_assert!(tail(&path, 3).split('\n').count() <= 3);
+            }
+        }
+
+        #[test]
+        fn the_system_is_named_from_any_os_release(
+            name in "[A-Za-z0-9ż .=]{0,8}",
+            version in "[0-9.=]{0,8}",
+            build in "[A-Za-z0-9ż .=]{0,8}",
+            junk in "[a-z# ]{0,12}",
+            cut in any::<Index>(),
+            bytes in vec(any::<u8>(), 0..100),
+        ) {
+            let text = format!(
+                "{junk}\nNAME=\"{name}\"\nVERSION_ID={version}\nID=x\nBUILD_ID=\"{build}\"\n"
+            );
+            let dir = Scratch::new("os");
+            let read = |data: &[u8]| os_release(&dir.file("os-release", data));
+            let want = format!("{name} {version} {build}");
+            let want = if want.trim().is_empty() { "unknown" } else { want.trim() };
+            prop_assert_eq!(read(text.as_bytes()), want);
+            prop_assert!(!read(&text.as_bytes()[..cut.index(text.len())]).is_empty());
+            prop_assert!(!read(&bytes).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_huge_log_is_read_from_its_end() {
+        let line = "x | WARN | old\n";
+        let many = MAX_READ as usize / line.len();
+        let text = format!(
+            "x | INFO | ReShade version '6.8.0'\nx | ERROR | first\n{}x | ERROR | last\n",
+            line.repeat(many + 1)
+        );
+        let dir = Scratch::new("huge-log");
+        dir.file(LOG, text);
+        let log = reshade_log(&dir.0.to_string_lossy());
+        assert_eq!(log["version"], "6.8.0");
+        assert_eq!(log["errors"], json!(["last"]));
+        assert!(log["warnings"].as_u64().unwrap() <= many as u64);
+    }
 }

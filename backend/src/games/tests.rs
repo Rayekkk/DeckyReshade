@@ -282,3 +282,220 @@ fn the_real_executable_is_offered_first() {
     std::fs::create_dir(dir.join("EasyAntiCheat")).unwrap();
     assert!(inspect(&game(None)).1);
 }
+
+// ---- generated files ----
+
+use crate::tests::{Scratch, cases};
+use dk::steam::Kv;
+use dk::steam::fake::{binary_bytes, text_bytes};
+use proptest::collection::vec;
+use proptest::prelude::*;
+use proptest::sample::{Index, select};
+
+const FOLDERS: [&str; 4] = ["Game", "Zażółć gęślą", "a b.c", "日本"];
+
+fn kv(value: &str) -> Kv {
+    Kv::Text(value.into())
+}
+
+/// What an app manifest says besides its name: text after the app id, the folder, and whether the game is listed.
+fn manifest() -> impl Strategy<Value = (&'static str, Option<&'static str>, bool)> {
+    prop_oneof![
+        4 => select(FOLDERS.to_vec()).prop_map(|d| ("", Some(d), true)),
+        // no folder of that name, or one that leads out of the library
+        2 => select(vec!["Gone", "", ".", "..", "../..", "a/b", "a\\b", "/"])
+            .prop_map(|d| ("", Some(d), false)),
+        1 => Just(("", None, false)),
+        1 => select(vec!["x", "-", " ", "99999999999999999999", "\u{0663}"])
+            .prop_map(|id| (id, Some("Game"), false)),
+    ]
+}
+
+/// A shortcut Steam could hold, or one that starts no Windows game.
+#[derive(Clone, Debug)]
+enum Entry {
+    Good { name: String, quoted: bool },
+    NotAMap,
+    NoId,
+    TextId,
+    Native,
+    Deleted,
+}
+
+fn entry() -> impl Strategy<Value = Entry> {
+    let name = vec(
+        any::<char>().prop_filter("ends the text", |c| *c != '\0'),
+        0..12,
+    );
+    prop_oneof![
+        4 => (name, any::<bool>())
+            .prop_map(|(name, quoted)| Entry::Good { name: name.into_iter().collect(), quoted }),
+        1 => select(vec![Entry::NotAMap, Entry::NoId, Entry::TextId, Entry::Native, Entry::Deleted]),
+    ]
+}
+
+proptest! {
+    #![proptest_config(cases(64))]
+
+    /// The names have no quote and no backslash: Steam escapes them, and `values` does not read escapes.
+    #[test]
+    fn every_good_manifest_is_listed_whatever_the_others_hold(
+        apps in vec((manifest(), r#"[^"\\\r\n\t]{0,16}"#, any::<bool>(), any::<Option<Index>>()), 0..6),
+        garbage in vec(any::<u8>(), 0..60),
+    ) {
+        let steam = Scratch::new("manifests");
+        let card = steam.0.join("karta ż");
+        let library = |path: &Path| Kv::Map(vec![("path".into(), kv(&s(path)))]);
+        let folders = Kv::Map(vec![("0".into(), library(&steam.0)), ("1".into(), library(&card))]);
+        steam.file(
+            "steamapps/libraryfolders.vdf",
+            text_bytes(&vec![("libraryfolders".into(), folders)]),
+        );
+        steam.file("steamapps/appmanifest_1.acf", &garbage);
+        let (mut whole, mut possible) = (vec![], vec![]);
+        for (i, ((id, dir, good), name, on_card, cut)) in apps.iter().enumerate() {
+            let library = if *on_card { &card } else { &steam.0 };
+            let apps = library.join("steamapps");
+            for dir in FOLDERS {
+                std::fs::create_dir_all(apps.join("common").join(dir)).unwrap();
+            }
+            let appid = 100 + i as u64;
+            let mut state = vec![
+                ("appid".into(), kv(&format!("{appid}{id}"))),
+                ("name".into(), kv(name)),
+                ("StateFlags".into(), kv("4")),
+            ];
+            state.extend(dir.map(|d| ("installdir".into(), kv(d))));
+            let mut data = text_bytes(&vec![("AppState".into(), Kv::Map(state))]);
+            if let Some(cut) = cut {
+                data.truncate(cut.index(data.len()));
+            }
+            std::fs::write(apps.join(format!("appmanifest_{appid}.acf")), data).unwrap();
+            if *good && !TOOLS.is_match(name) {
+                let dir = apps.join("common").join(dir.unwrap());
+                possible.push((appid, name.clone(), s(&dir)));
+                whole.extend(cut.is_none().then_some(appid));
+            }
+        }
+        let found = scan(&steam.0);
+        for game in &found {
+            let seen = (game.appid, game.name.clone(), game.install_dir.clone());
+            prop_assert!(possible.contains(&seen), "{seen:?}");
+        }
+        for appid in whole {
+            prop_assert_eq!(found.iter().filter(|g| g.appid == appid).count(), 1, "{}", appid);
+        }
+    }
+
+    #[test]
+    fn every_good_shortcut_is_listed_whatever_the_others_hold(
+        entries in vec(entry(), 0..6),
+        cut in any::<Index>(),
+        garbage in vec(any::<u8>(), 0..60),
+    ) {
+        let steam = Scratch::new("shortcuts");
+        let exe = s(&steam.file("Moje gry ż/Run.EXE", "x")).replace('\\', "/");
+        let (mut map, mut want) = (vec![], vec![]);
+        for (i, entry) in entries.iter().enumerate() {
+            let id = 3_000_000_000 + i as u32; // above i32, as Steam's are
+            let mut fields = vec![
+                ("appid".to_owned(), Kv::U32(id)),
+                ("AppName".into(), kv("x")),
+                ("Exe".into(), kv(&exe)),
+                ("LastPlayTime".into(), Kv::U32(0)),
+                ("f".into(), Kv::F32(1.5)),
+                ("u".into(), Kv::U64(u64::MAX)),
+                ("i".into(), Kv::I64(-1)),
+                ("tags".into(), Kv::Map(vec![("0".into(), kv("RPG"))])),
+            ];
+            match entry {
+                Entry::Good { name, quoted } => {
+                    fields[1].1 = kv(name);
+                    if *quoted {
+                        fields[2] = ("exe".into(), kv(&format!("\"{exe}\"")));
+                    }
+                    want.push(Game {
+                        appid: id.into(),
+                        name: if name.is_empty() { "Run.EXE".into() } else { name.clone() },
+                        install_dir: dirname(&exe),
+                        exe: Some("Run.EXE".into()),
+                        nonsteam: true,
+                    });
+                }
+                Entry::NotAMap => {}
+                Entry::NoId => drop(fields.remove(0)),
+                Entry::TextId => fields[0].1 = kv("7"),
+                Entry::Native => fields[2].1 = kv("/usr/bin/true"),
+                Entry::Deleted => fields[2].1 = kv("/nowhere/game.exe"),
+            }
+            let value = match entry {
+                Entry::NotAMap => Kv::U32(id),
+                _ => Kv::Map(fields),
+            };
+            map.push((i.to_string(), value));
+        }
+        let data = binary_bytes(&vec![("shortcuts".into(), Kv::Map(map))]);
+        steam.file("userdata/1/config/shortcuts.vdf", &garbage);
+        steam.file("userdata/2/config/shortcuts.vdf", &data);
+        prop_assert_eq!(&shortcuts(&steam.0), &want);
+        steam.file("userdata/2/config/shortcuts.vdf", &data[..cut.index(data.len())]);
+        prop_assert!(shortcuts(&steam.0).iter().all(|g| want.contains(g)));
+    }
+
+    #[test]
+    fn a_program_gives_its_bitness_and_imports(
+        wide in any::<bool>(),
+        names in vec("[A-Za-z0-9_.é-]{1,40}", 0..8),
+        at in any::<Index>(),
+        change in vec(any::<u8>(), 1..8),
+    ) {
+        let bits = if wide { 64 } else { 32 };
+        let list: Vec<&str> = names.iter().map(String::as_str).collect();
+        let good = pe(bits, &list);
+        let dir = Scratch::new("pe");
+        let read = |data: &[u8]| pe_info(&dir.file("game.exe", data));
+        // each byte that is not ASCII is one replacement character, as in Python
+        let imports = names
+            .iter()
+            .map(|n| n.to_lowercase().replace('é', "\u{fffd}\u{fffd}"))
+            .collect();
+        prop_assert_eq!(read(&good), Some(PeInfo { bits, imports }));
+        let at = at.index(good.len());
+        prop_assert!(read(&good[..at]).is_none_or(|i| i.bits == bits));
+        let mut bad = good;
+        bad.splice(at..(at + change.len()).min(bad.len()), change);
+        prop_assert!(read(&bad).is_none_or(|i| matches!(i.bits, 32 | 64) && i.imports.len() <= 512));
+    }
+}
+
+proptest! {
+    #![proptest_config(cases(256))]
+
+    /// Mostly the bytes that mean something, so the reader gets far.
+    #[test]
+    fn any_bytes_are_a_map_or_refused(
+        data in vec(
+            prop_oneof![3 => 0..=0x0Bu8, 2 => select(b"aZ\xff".to_vec()), 1 => any::<u8>()],
+            0..200,
+        ),
+    ) {
+        if let Some((map, _)) = binary_map(&data, 0, 0) {
+            prop_assert!(map.len() <= data.len() / 2);
+        }
+    }
+
+    #[test]
+    fn maps_nest_to_a_limit(depth in prop_oneof![0..1200usize, 899..903usize, Just(100_000)]) {
+        let read = binary_map(&b"\x00a\0".repeat(depth), 0, 0);
+        prop_assert_eq!(read.is_some(), depth <= 900);
+    }
+}
+
+#[test]
+fn an_endless_import_table_is_read_to_a_limit() {
+    let names: Vec<String> = (0..600).map(|i| format!("{i}.dll")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let dir = Scratch::new("imports");
+    let info = pe_info(&dir.file("game.exe", pe(64, &names))).unwrap();
+    assert_eq!(info.imports.len(), 512);
+}

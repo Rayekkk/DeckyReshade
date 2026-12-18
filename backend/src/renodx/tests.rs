@@ -161,3 +161,252 @@ fn a_mod_without_a_file_to_check_is_not_installed() {
     }
     assert!(!folder.exists());
 }
+
+// ---- generated lists ----
+
+use crate::tests::{any_json, cases};
+use proptest::collection::vec;
+use proptest::option;
+use proptest::prelude::*;
+use proptest::sample::{Index as At, select};
+
+/// An address up to the file's name, and whether a known author publishes there.
+fn place() -> impl Strategy<Value = (&'static str, bool)> {
+    select(vec![
+        ("https://mqhaji.github.io/renodx/", true),
+        ("https://ClShortFuse.github.io/renodx/", true),
+        (
+            "https://github.com/mqhaji/renodx/releases/download/snapshot/",
+            true,
+        ),
+        (
+            "https://github.com/Toru77/my.repo/releases/download/v1.0/",
+            true,
+        ),
+        ("https://eve.github.io/renodx/", false),
+        ("https://mqhaji-eve.github.io/renodx/", false),
+        ("https://mqhaji.github.io.evil.example/renodx/", false),
+        ("https://mqhaji.github.io@evil.example/renodx/", false),
+        ("https://evil.example/mqhaji.github.io/renodx/", false),
+        (
+            "https://evil.example/?https://mqhaji.github.io/renodx/",
+            false,
+        ),
+        ("https://mqhaji.github.io/renodx/deeper/", false),
+        (
+            "https://github.com/eve/renodx/releases/download/snapshot/",
+            false,
+        ),
+        (
+            "https://github.com/eve/mqhaji/releases/download/snapshot/",
+            false,
+        ),
+        ("https://github.com/mqhaji/renodx/raw/main/", false),
+        (
+            "https://github.com.evil.example/mqhaji/renodx/releases/download/snapshot/",
+            false,
+        ),
+    ])
+}
+
+/// Every file offered is named for its bitness and is in the GitHub space of an account in AUTHORS.
+fn vouched(m: &Value) -> bool {
+    m["files"].as_object().unwrap().iter().all(|(bits, url)| {
+        let url = url.as_str().unwrap();
+        let (host, path) = url
+            .strip_prefix("https://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let account = match host {
+            "github.com" => path.split('/').next(),
+            _ => host.strip_suffix(".github.io"),
+        };
+        account.is_some_and(|a| AUTHORS.contains(&a.to_lowercase().as_str()))
+            && url.ends_with(&format!(".addon{bits}"))
+    })
+}
+
+#[derive(Clone, Debug)]
+struct Row {
+    name: String,
+    /// (address, from a known author, 64-bit)
+    links: Vec<((&'static str, bool), bool)>,
+    nexus: bool,
+    /// (the cell, what it means)
+    status: (&'static str, &'static str),
+    /// a line before this one that is no mod
+    junk: Option<String>,
+}
+
+fn row() -> impl Strategy<Value = Row> {
+    let status = select(vec![
+        (":white_check_mark:", "working"),
+        ("[✅](# \"HDR on\")", "working"),
+        (":construction:", "wip"),
+        ("Broken", "other"),
+        ("", "other"),
+    ]);
+    let links = vec((place(), any::<bool>()), 0..4);
+    let junk = r"\| [a-z]{0,5} \| x \||\|{0,9}|[a-z(\[]{0,9}|\| *\| a \| b \| c \|";
+    let name = "[A-Za-z0-9 :'é™()-]{0,12}";
+    (name, links, any::<bool>(), status, option::of(junk)).prop_map(
+        |(name, links, nexus, status, junk)| Row {
+            name,
+            links,
+            nexus,
+            status,
+            junk,
+        },
+    )
+}
+
+fn bits(wide: bool) -> &'static str {
+    if wide { "64" } else { "32" }
+}
+
+/// The wiki page with these rows, then the engine-wide mods.
+fn wiki(rows: &[Row], engines: &str) -> String {
+    let mut text = "# Mods\n# List\n| Name | Maintainer | Links | Status |\n".to_owned();
+    text += "| :--- | :--- | :--- | :--- |\n";
+    for (i, row) in rows.iter().enumerate() {
+        if let Some(junk) = &row.junk {
+            text += &format!("{junk}\n");
+        }
+        let mut links = String::new();
+        for (n, ((place, _), wide)) in row.links.iter().enumerate() {
+            let file = format!("{place}renodx-{n}.addon{}", bits(*wide));
+            links += &format!("[![S](https://img.shields.io/s)]({file}) ");
+        }
+        if row.nexus {
+            links += "[![Nexus](https://img.shields.io/n)](https://www.nexusmods.com/g/1)";
+        }
+        let (name, status) = (&row.name, row.status.0);
+        text += &format!("| [G{i} {name}](https://store/x) | Ann | {links} | {status} |\n");
+    }
+    text + "## Multi-Game Mods\n" + engines + "# After\n"
+}
+
+proptest! {
+    #![proptest_config(cases(128))]
+
+    #[test]
+    fn a_list_offers_every_file_of_known_authors_and_no_other(
+        rows in vec(row(), 1..6),
+        cut in any::<At>(),
+    ) {
+        let text = wiki(&rows, "");
+        let mods = super::parse(&text).unwrap();
+        prop_assert!(mods.iter().all(vouched));
+        prop_assert_eq!(mods.len(), rows.len());
+        for (i, (m, row)) in mods.iter().zip(&rows).enumerate() {
+            let name = format!("G{i} {}", row.name);
+            prop_assert_eq!(name_of(m), name.trim());
+            prop_assert_eq!(&m["status"], row.status.1);
+            let url = |n: usize| {
+                let ((place, _), wide) = row.links[n];
+                format!("{place}renodx-{n}.addon{}", bits(wide))
+            };
+            let mut files = Map::new();
+            for (n, ((_, known), wide)) in row.links.iter().enumerate() {
+                if *known {
+                    files.insert(bits(*wide).into(), json!(url(n)));
+                }
+            }
+            prop_assert_eq!(&m["files"], &Value::Object(files));
+            // an unknown author's file is a link to open, never one to install
+            let foreign = row.links.iter().position(|l| !l.0.1).map(url);
+            let page = match row.nexus {
+                true => "https://www.nexusmods.com/g/1".into(),
+                false => foreign.unwrap_or_default(),
+            };
+            prop_assert_eq!(&m["page"], &page);
+        }
+        // cut off: the rows before the last one left are the same
+        let cut = text.floor_char_boundary(cut.index(text.len()));
+        if let Ok(found) = super::parse(&text[..cut]) {
+            prop_assert!(found.iter().all(vouched));
+            let before = found.len() - 1;
+            prop_assert_eq!(&found[..before], &mods[..before]);
+        }
+    }
+
+    #[test]
+    fn an_engine_mod_is_offered_only_from_a_known_author(
+        (place, known) in place(),
+        engine in select(ENGINES.to_vec()),
+        values in vec(("[A-Z][A-Za-z.]{0,8}[a-z]", "[0-9]{1,3}"), 1..4),
+        by_hand in select(vec!["", " Join the Discord", " DLSS off"]),
+        working in any::<bool>(),
+    ) {
+        let cvars: Vec<String> = values.iter().map(|(k, v)| format!("`r.{k}={v}`")).collect();
+        let note = format!("Engine.ini. Only add {}{by_hand}", cvars.join(", "));
+        let status = if working { ":white_check_mark:" } else { ":construction:" };
+        let section = format!(
+            "### {engine}\n[S]({place}renodx-e.addon64)\n\n| Name | Status | Notes |\n\
+             | :--- | :--- | :--- |\n| Plain | {status} | |\n| Delta | {status} | {note} |\n"
+        );
+        let status = ("", "");
+        let listed = Row { name: "x".into(), links: vec![], nexus: false, status, junk: None };
+        let mods = super::parse(&wiki(&[listed], &section)).unwrap();
+        prop_assert_eq!(mods.len(), if known { 3 } else { 1 });
+        prop_assert!(mods.iter().all(vouched));
+        if known {
+            let offered = |i: usize| !mods[i]["files"].as_object().unwrap().is_empty();
+            prop_assert_eq!(offered(1), working);
+            // only Unreal Engine Extended's Engine.ini is set for the user
+            let extended = engine == ENGINES[0];
+            prop_assert_eq!(offered(2), working && extended && by_hand.is_empty());
+            let mut want = Map::new();
+            for (k, v) in values {
+                want.insert(format!("r.{k}"), json!(v));
+            }
+            let ini = mods[2].get("engine_ini").cloned();
+            prop_assert_eq!(ini, extended.then(|| json!({"SystemSettings": want})));
+        }
+    }
+
+    #[test]
+    fn any_page_offers_only_files_of_known_authors(
+        parts in vec(prop_oneof![
+            6 => select(vec![
+                "|", "|", "\n|", "\n", "[a](", "(", ")", "](", " ", "a", "İ", "x.addon64", "x.addon32",
+                ":white_check_mark:", "✅", "(# \"", "\")", "<", ">", "`", "\n## ", "\n# ", "\n### ",
+                "Unreal Engine Extended", "\n## Multi-Game Mods", "Engine.ini", "Only add", "r.A=1",
+                "https://",
+            ]).prop_map(str::to_owned),
+            3 => place().prop_map(|p| p.0.to_owned()),
+            1 => "\\PC{0,4}",
+        ], 0..80),
+    ) {
+        let text = format!("\n# List\n| a | b | c | d |\n{}", parts.concat());
+        for m in super::parse(&text).unwrap_or_default() {
+            prop_assert!(vouched(&m) && !name_of(&m).is_empty(), "{}", m);
+        }
+        prop_assert!(super::parse(&parts.concat()).unwrap_or_default().iter().all(vouched));
+    }
+
+    /// The saved list can hold any JSON.
+    #[test]
+    fn a_game_finds_its_mod_in_any_saved_list(
+        before in vec(any_json(), 0..3),
+        name in "[A-Za-z0-9é ]{0,12}[a-z]",
+        after in vec(any_json(), 0..3),
+        other in any::<String>(),
+    ) {
+        let ours = json!({"name": format!("{name} (DX11)"), "files": {"64": "x"}});
+        let mods = [before, vec![ours], after].concat();
+        let tables = index(&mods);
+        prop_assert!(find(&name, &mods, &tables).is_some());
+        for wanted in [&name, &other] {
+            let keys = [key(wanted), base_key(wanted)];
+            let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+            prop_assert!(keys.iter().all(|k| k.bytes().all(plain)), "{keys:?}");
+            if let Some(i) = find(wanted, &mods, &tables) {
+                let found = name_of(&mods[i]);
+                prop_assert!(keys.contains(&key(found)) || keys.contains(&base_key(found)));
+            }
+        }
+        prop_assert!(mods.iter().all(|m| host(Some(m)).is_empty() && !trusted(m)));
+    }
+}

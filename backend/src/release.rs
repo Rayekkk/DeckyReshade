@@ -496,4 +496,111 @@ mod tests {
         assert_eq!(left, [true, false, false, true]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    use crate::games::pe_info;
+    use crate::games::tests::pe;
+    use crate::tests::{Scratch, any_json, cases};
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::Index;
+
+    /// An installer: a program with a ZIP archive after it.
+    fn installer(program: &[u8], files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        for (name, data) in files {
+            let options = zip::write::SimpleFileOptions::default();
+            w.start_file(*name, options).unwrap();
+            w.write_all(data).unwrap();
+        }
+        [program, &w.finish().unwrap().into_inner()].concat()
+    }
+
+    proptest! {
+        #![proptest_config(cases(256))]
+
+        #[test]
+        fn a_version_is_its_numbers_or_an_error(
+            numbers in vec(any::<u64>(), 1..5),
+            text in "[0-9+_ .x٣-]{0,60}",
+            other in any_json(),
+        ) {
+            let parts: Vec<String> = numbers.iter().map(u64::to_string).collect();
+            let want: Vec<i128> = numbers.into_iter().map(i128::from).collect();
+            prop_assert_eq!(version_tuple(&json!(parts.join("."))).unwrap(), want);
+            match version_tuple(&json!(text)) {
+                Ok(found) => prop_assert_eq!(found.len(), text.split('.').count()),
+                Err(e) => prop_assert_eq!(e.name(), "ValueError"),
+            }
+            if !other.is_string() {
+                let e = version_tuple(&other).unwrap_err();
+                prop_assert_eq!(e.name(), "AttributeError");
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(cases(64))]
+
+        #[test]
+        fn a_damaged_dll_has_the_bitness_its_file_shows(
+            wide in any::<bool>(),
+            at in any::<Index>(),
+            change in vec(any::<u8>(), 1..5),
+            bytes in vec(any::<u8>(), 0..100),
+        ) {
+            let bits = if wide { 64 } else { 32 };
+            let good = pe(bits, &["a.dll"]);
+            prop_assert_eq!(machine(&good), Some(bits));
+            let dir = Scratch::new("machine");
+            let at = at.index(0x60); // in the headers
+            let mut bad = good.clone();
+            bad.splice(at..at + change.len(), change);
+            for data in [&good[..at], &bad, &bytes, &[b"MZ", &bytes[..]].concat()] {
+                let info = pe_info(&dir.file("x.dll", data));
+                prop_assert!(info.is_none_or(|i| machine(data) == Some(i.bits)));
+            }
+        }
+
+        #[test]
+        fn a_damaged_installer_gives_the_right_dlls_or_none(
+            program in vec(any::<u8>(), 0..300),
+            at in any::<Index>(),
+            change in 1..=255u8,
+        ) {
+            let (d32, d64) = (pe(32, &[]), pe(64, &["a.dll"]));
+            let (n32, n64) = ("ReShade32.dll", "ReShade64.dll");
+            let data = installer(&program, &[("ReShade32.json", b"{}"), (n32, &d32), (n64, &d64)]);
+            let dir = Scratch::new("installer");
+            let unpacked = |data: &[u8]| {
+                let folder = dir.0.join("out");
+                let _ = std::fs::remove_dir_all(&folder);
+                std::fs::create_dir(&folder).unwrap();
+                let result = extract(&dir.file("setup.exe", data), &folder);
+                (result.is_ok(), [n32, n64].map(|n| std::fs::read(folder.join(n)).ok()))
+            };
+            let want = [Some(d32.clone()), Some(d64.clone())];
+            prop_assert!(unpacked(&data) == (true, want.clone()));
+            let at = at.index(data.len());
+            prop_assert!(unpacked(&data[..at]) == (false, [None, None]), "cut to {at} bytes");
+            let mut bad = data;
+            bad[at] = bad[at].wrapping_add(change);
+            let (ok, files) = unpacked(&bad);
+            prop_assert!(!ok || files == want, "byte {at} changed");
+            for (found, want) in files.iter().zip(&want) {
+                prop_assert!(found.is_none() || found == want, "byte {at} changed");
+            }
+        }
+    }
+
+    #[test]
+    fn a_dll_past_the_size_limit_is_refused() {
+        let dir = Scratch::new("big-dll");
+        let mut data = installer(b"", &[("ReShade64.dll", &pe(64, &[]))]);
+        // its size as the archive's directory gives it
+        let entry = data.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        data[entry + 24..entry + 28].copy_from_slice(&(MAX_DLL as u32 + 1).to_le_bytes());
+        let e = extract(&dir.file("setup.exe", data), &dir.0).unwrap_err();
+        assert!(e.message().contains("larger than expected"), "{e}");
+    }
 }
