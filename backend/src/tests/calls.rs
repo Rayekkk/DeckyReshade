@@ -181,6 +181,53 @@ fn another_reshade_is_shown_and_replaced_only_when_asked() {
 }
 
 #[test]
+fn a_replaced_reshade_stays_aside_until_the_game_is_off() {
+    let rig = Rig::new("aside");
+    std::fs::create_dir_all(rig.game.join("sub")).unwrap();
+    std::fs::write(rig.game.join("sub/two.exe"), pe(64, &["d3d11.dll"])).unwrap();
+    let theirs = "crosire's ReShade version '5.9.2.1758'";
+    let backup = "dxgi.dll.deckyreshade-backup";
+    std::fs::write(rig.game.join("dxgi.dll"), theirs).unwrap();
+    let dlls = || -> Vec<String> {
+        let names = std::fs::read_dir(&rig.game).unwrap();
+        let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<_> = names
+            .filter(|n| n.starts_with("d3d11") || n.starts_with("dxgi"))
+            .collect();
+        names.sort();
+        names
+    };
+    let answer = rig.enable_over("game.exe", "dxgi", false, "", true);
+    assert_eq!(answer["ok"], true, "{answer}");
+    for (api, there) in [
+        ("d3d11", ["d3d11.dll", backup]),
+        ("dxgi", ["dxgi.dll", backup]),
+        ("d3d11", ["d3d11.dll", backup]),
+    ] {
+        let answer = rig.enable("game.exe", api, false, "");
+        assert_eq!(answer["ok"], true, "{api}: {answer}");
+        assert_eq!(dlls(), there, "{api}");
+        assert_eq!(std::fs::read(rig.game.join(there[0])).unwrap(), b"dll");
+        assert_eq!(
+            std::fs::read_to_string(rig.game.join(backup)).unwrap(),
+            theirs
+        );
+        assert!(rig.page().get("others").is_none(), "{api}");
+    }
+    let back = || {
+        assert_eq!(dlls(), ["dxgi.dll"]);
+        let dll = std::fs::read_to_string(rig.game.join("dxgi.dll")).unwrap();
+        assert_eq!(dll, theirs);
+    };
+    assert_eq!(rig.disable()["kept"], json!([]));
+    back();
+    // a program in another folder: this one is left as it was
+    rig.enable_over("game.exe", "dxgi", false, "", true);
+    assert_eq!(rig.enable("sub/two.exe", "d3d11", false, "")["ok"], true);
+    back();
+}
+
+#[test]
 fn a_change_that_another_reshade_stops_leaves_the_game_on() {
     let rig = Rig::new("stopped");
     let dll = rig.game.join("dxgi.dll");

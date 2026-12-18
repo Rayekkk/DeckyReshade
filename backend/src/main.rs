@@ -1376,7 +1376,7 @@ impl Reshade {
             ));
         }
         let before = self.manifest.borrow().entry(&key).cloned();
-        // replaced once: turned off and on for another choice, their ReShade is back in between and goes aside again
+        // replaced once: not asked again when its tool has put the same file back since
         let target = install::dirname(&install::join(&game.install_dir, exe));
         let replace = replace
             || before.as_ref().is_some_and(|e| {
@@ -1388,6 +1388,7 @@ impl Reshade {
             if hdr {
                 self.ensure_autohdr().await?;
             }
+            let mut again = None;
             // a renamed RenoDX snapshot counts as a change too, or the old add-on would stay beside the new one
             if let Some(entry) = &before {
                 let get = |k: &str, default: Value| entry.get(k).cloned().unwrap_or(default);
@@ -1397,19 +1398,12 @@ impl Reshade {
                     && py::eq(&get("renodx", json!("")), renodx_name)
                     && py::eq(&get("renodx_file", Value::Null), &choices["renodx_file"]);
                 if !same {
-                    let appid_value = json!(game.appid);
-                    let build = release::dll_path(
+                    again = Some(release::dll_path(
                         &self.reshade_root(),
                         &self.installed().unwrap_or_default(),
                         self.addon_installed(),
                         info.bits,
-                    );
-                    let (api_, appid_) = (api.clone(), game.appid);
-                    self.change(move |m| {
-                        install::check_dll(m, appid_, &target, &api_, info.bits, &build, replace)?;
-                        install::disable(m, &appid_value)
-                    })
-                    .await?;
+                    ));
                 }
             }
             let sources = self.sources(&api, &json!(info.bits), hdr, renodx_file.as_deref())?;
@@ -1442,7 +1436,10 @@ impl Reshade {
                     replace,
                     choices,
                 };
-                install::enable(m, &setup)
+                match again {
+                    Some(build) => install::set_up_again(m, &setup, &build),
+                    None => install::enable(m, &setup),
+                }
             })
             .await
         }

@@ -99,6 +99,10 @@ impl Dir {
         game: &'a Game,
         change: impl FnOnce(&mut Setup<'a>),
     ) -> Result<(), Error> {
+        enable(manifest, &self.setup(game, change))
+    }
+
+    fn setup<'a>(&self, game: &'a Game, change: impl FnOnce(&mut Setup<'a>)) -> Setup<'a> {
         let mut setup = Setup {
             game,
             exe: "game.exe",
@@ -118,7 +122,7 @@ impl Dir {
             choices: json!({"autohdr": true}).as_object().unwrap().clone(),
         };
         change(&mut setup);
-        enable(manifest, &setup)
+        setup
     }
 
     fn read(&self, name: &str) -> String {
@@ -532,6 +536,129 @@ fn another_reshade_replaced_in_both_entries_comes_back() {
         }
         assert_eq!(dir.read("game/dxgi.dll"), ANOTHER);
         assert!(!dir.at(ANOTHER_BACKUP).exists());
+    }
+}
+
+/// A game set up already changes to another API of the same program.
+fn change_api(
+    dir: &Dir,
+    manifest: &mut Manifest,
+    appid: u64,
+    api: &'static str,
+) -> Result<(), Error> {
+    let game = dir.game(appid, "game");
+    let setup = dir.setup(&game, |s| {
+        s.api = api;
+        s.sources[0].0 = format!("{api}.dll");
+        if appid != 70 {
+            s.engine_ini = None;
+        }
+    });
+    set_up_again(manifest, &setup, &dir.at("src/dxgi.dll"))
+}
+
+#[test]
+fn a_reshade_set_aside_survives_changes_of_api_in_a_shared_folder() {
+    for both in [false, true] {
+        for changes in [
+            &[(70, "d3d11")][..],
+            &[(71, "d3d11")],
+            &[(70, "d3d11"), (71, "d3d11")],
+            &[(70, "d3d11"), (71, "d3d9")],
+            &[(70, "d3d11"), (70, "dxgi")],
+            &[(70, "d3d11"), (71, "d3d9"), (71, "dxgi")],
+        ] {
+            for (first, last) in [(70, 71), (71, 70)] {
+                let at = format!("both {both}, {changes:?}, {first} off first");
+                let dir = Dir::new();
+                let mut manifest = dir.manifest();
+                dir.write("game/dxgi.dll", ANOTHER);
+                replace(&dir, &mut manifest).unwrap();
+                shortcut(&dir, &mut manifest, false).unwrap();
+                if both {
+                    dir.write("game/dxgi.dll", ANOTHER); // put in again by its tool
+                    shortcut(&dir, &mut manifest, true).unwrap();
+                }
+                for (appid, api) in changes {
+                    change_api(&dir, &mut manifest, *appid, api).unwrap();
+                    assert_eq!(dir.read(ANOTHER_BACKUP), ANOTHER, "{at}");
+                }
+                for appid in [first, last] {
+                    for entry in manifest.entries.values() {
+                        let dll = format!("game/{}.dll", entry["api"].as_str().unwrap());
+                        assert_eq!(dir.read(&dll), "ReShade v1", "{at}");
+                    }
+                    manifest = dir.manifest(); // what is on disk says the same
+                    assert_eq!(
+                        disable(&mut manifest, &json!(appid)).unwrap(),
+                        [""; 0],
+                        "{at}"
+                    );
+                }
+                assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+                dir.remove("game/dxgi.dll");
+                dir.assert_off(&at);
+            }
+        }
+    }
+}
+
+/// Killed or out of space at every step of a change of API, alone in the folder and beside a shortcut's entry: no file
+/// is lost, and theirs is never beside ours while the game is on.
+#[test]
+#[cfg(unix)]
+fn a_change_of_api_cut_at_any_step_loses_no_file() {
+    for shared in [false, true] {
+        let ready = || {
+            let dir = Dir::new();
+            let mut manifest = dir.manifest();
+            dir.write("game/dxgi.dll", ANOTHER);
+            replace(&dir, &mut manifest).unwrap();
+            if shared {
+                shortcut(&dir, &mut manifest, false).unwrap();
+            }
+            dir
+        };
+        let dir = ready();
+        fault::record();
+        change_api(&dir, &mut dir.manifest(), 70, "d3d11").unwrap();
+        let steps = fault::steps().len();
+        fault::clear();
+        assert!(steps > 5, "{steps}");
+        for step in 0..steps {
+            for kill in [true, false] {
+                let at = format!("shared {shared}, step {step}, kill {kill}");
+                let dir = ready();
+                let mut manifest = dir.manifest();
+                match kill {
+                    true => fault::kill_at_step(step),
+                    false => fault::fail_at_step(step, fault::ENOSPC),
+                }
+                let answer = change_api(&dir, &mut manifest, 70, "d3d11");
+                fault::clear();
+                if !kill {
+                    assert_eq!(answer.is_ok(), manifest.entries.contains_key("70"), "{at}");
+                }
+                let mut next = dir.manifest();
+                assert_eq!(next.problem, "", "{at}");
+                finish(&mut next);
+                assert_eq!(next.entries.contains_key("71"), shared, "{at}");
+                let aside = dir.at(ANOTHER_BACKUP).exists();
+                assert_eq!(aside, !next.entries.is_empty(), "{at}");
+                let kept = if aside {
+                    ANOTHER_BACKUP
+                } else {
+                    "game/dxgi.dll"
+                };
+                assert_eq!(dir.read(kept), ANOTHER, "{at}");
+                for appid in [70, 71] {
+                    disable(&mut next, &json!(appid)).unwrap();
+                }
+                assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+                dir.remove("game/dxgi.dll");
+                dir.assert_off(&at);
+            }
+        }
     }
 }
 

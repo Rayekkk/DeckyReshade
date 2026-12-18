@@ -970,7 +970,6 @@ pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
         m.entry(&key)
             .is_some_and(|e| e.get("enabled_at").is_some_and(py::truthy))
     };
-    let off = manifest.entry(&key).is_none_or(Map::is_empty);
     let was_on = on(manifest);
     let result = turn_on(manifest, setup);
     #[cfg(test)] // a killed process undoes nothing
@@ -980,13 +979,24 @@ pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
         return result;
     }
     if result.is_err()
-        && (off || (was_on && !on(manifest)))
+        && !(was_on && on(manifest))
         && manifest.entry(&key).is_some()
         && let Err(e) = disable(manifest, &json!(setup.game.appid))
     {
         error!("enable {key}: not all undone, the next start tries again: {e}");
     }
     result
+}
+
+/// Turn a game off and on again with other choices. What was set aside in its folder stays so (the user has not turned
+/// ReShade off there); when this fails, the game is off and has it back, unless it was refused before any change.
+pub fn set_up_again(manifest: &mut Manifest, setup: &Setup, build: &Path) -> Result<(), Error> {
+    let appid = setup.game.appid;
+    let target = dirname(&join(&setup.game.install_dir, setup.exe));
+    let (api, bits, replace) = (setup.api, setup.bits, setup.replace);
+    check_dll(manifest, appid, &target, api, bits, build, replace)?;
+    turn_off(manifest, &json!(appid), Some((setup, &target)))?;
+    enable(manifest, setup)
 }
 
 fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
@@ -1437,6 +1447,16 @@ pub fn finish(manifest: &mut Manifest) -> Vec<String> {
 
 /// Remove what we installed. Returns the files left because they changed.
 pub fn disable(manifest: &mut Manifest, appid: &Value) -> Result<Vec<String>, Error> {
+    turn_off(manifest, appid, None)
+}
+
+/// `again`: what the game is set up with right after this, and the folder. In the same folder the files set aside stay
+/// so, in an entry that is not on yet: `enable` goes on from it, or puts them back when it fails.
+fn turn_off(
+    manifest: &mut Manifest,
+    appid: &Value,
+    again: Option<(&Setup, &str)>,
+) -> Result<Vec<String>, Error> {
     let Some(key) = manifest.key(appid)? else {
         return Ok(vec![]);
     };
@@ -1492,6 +1512,8 @@ pub fn disable(manifest: &mut Manifest, appid: &Value) -> Result<Vec<String>, Er
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    let again = again.filter(|(_, target)| *target == target_dir && !backups.is_empty());
+    let held = again.map(|_| std::mem::take(&mut backups));
     hand_over(manifest, &key, &target_dir, &mut files, &mut backups);
     for name in files.keys() {
         let path = Path::new(&target_dir).join(name);
@@ -1502,7 +1524,7 @@ pub fn disable(manifest: &mut Manifest, appid: &Value) -> Result<Vec<String>, Er
             let current = dk::fs::sha256_file(&path)?;
             if ours(&entry, name, &current) {
                 std::fs::remove_file(&path)?;
-            } else if Some(current.as_str()) != backups.get(name).and_then(Value::as_str) {
+            } else if entry.get("backups").and_then(|b| b.get(name)) != Some(&json!(current)) {
                 kept.push(name.clone()); // else the game's own is back: handled below
             }
             Ok(())
@@ -1535,6 +1557,13 @@ pub fn disable(manifest: &mut Manifest, appid: &Value) -> Result<Vec<String>, Er
         Ok(()) => {}
         Err(e) if e.is_os() => kept.push(ENGINE_INI.into()),
         Err(e) => return Err(e),
+    }
+    if let (Some((setup, _)), Some(held)) = (again, held) {
+        let entry = json!({"name": setup.game.name, "target_dir": target_dir, "files": {}, "exe": setup.exe,
+                           "api": setup.api, "bits": setup.bits, "backups": held});
+        // saved by `enable` before it writes a file; until then the list on disk still says how to undo the old set-up
+        manifest.entries.insert(key, entry);
+        return Ok(kept);
     }
     // ReShade.log stays with ReShade.ini: it is what tells why ReShade did not work, often the reason to turn it off
     manifest.entries.shift_remove(&key);
@@ -1599,6 +1628,18 @@ fn hand_over(
                 }
             }
             backups.shift_remove(name);
+            false
+        });
+        // set aside for a file this game no longer has, since its API changed: back only once the other's is out too
+        backups.retain(|name, digest| {
+            let has = |part: &str| other.get(part).and_then(|p| p.get(name)).is_some();
+            if !(has("files") || has("backups")) || !lexists(&Path::new(target_dir).join(name)) {
+                return true;
+            }
+            let part = other.entry("backups").or_insert_with(|| json!({}));
+            if let Value::Object(part) = part {
+                part.entry(name.clone()).or_insert_with(|| digest.clone());
+            }
             false
         });
     }
