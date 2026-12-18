@@ -1630,10 +1630,18 @@ fn hand_over(
             backups.shift_remove(name);
             false
         });
-        // set aside for a file this game no longer has, since its API changed: back only once the other's is out too
+        // the rest: another ReShade stays aside while the other's DLL is there, whatever its API; the compiler while the
+        // other uses ours
+        let api = other.get("api").and_then(Value::as_str).unwrap_or("");
+        let dll = format!("{api}.dll");
+        let compiler = other.get("files").and_then(|f| f.get(COMPILER)).is_some();
         backups.retain(|name, digest| {
-            let has = |part: &str| other.get(part).and_then(|p| p.get(name)).is_some();
-            if !(has("files") || has("backups")) || !lexists(&Path::new(target_dir).join(name)) {
+            let used = match name.as_str() {
+                COMPILER if !compiler => return true,
+                COMPILER => COMPILER,
+                _ => &dll,
+            };
+            if !lexists(&Path::new(target_dir).join(used)) {
                 return true;
             }
             let part = other.entry("backups").or_insert_with(|| json!({}));

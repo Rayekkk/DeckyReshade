@@ -594,11 +594,77 @@ fn a_reshade_set_aside_survives_changes_of_api_in_a_shared_folder() {
                         [""; 0],
                         "{at}"
                     );
+                    if appid == first {
+                        // not beside the other's, whatever its API
+                        assert_eq!(dir.read(ANOTHER_BACKUP), ANOTHER, "{at}");
+                    }
                 }
                 assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
                 dir.remove("game/dxgi.dll");
                 dir.assert_off(&at);
             }
+        }
+    }
+}
+
+#[test]
+fn files_set_aside_come_back_in_a_folder_with_programs_of_both_bitnesses() {
+    for (first, last) in [(70, 71), (71, 70)] {
+        let at = format!("{first} off first");
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.write("game/dxgi.dll", ANOTHER);
+        dir.write("src/d3dcompiler_47.dll", "vs_5_1, 64-bit");
+        replace(&dir, &mut manifest).unwrap();
+        dir.write("src/d3d9.dll", "ReShade, 32-bit");
+        dir.enable_as(&mut manifest, &dir.game(71, "game"), |s| {
+            (s.bits, s.api, s.engine_ini) = (32, "d3d9", None);
+            s.sources = vec![("d3d9.dll".into(), dir.text("src/d3d9.dll"))];
+        })
+        .unwrap();
+        assert_eq!(disable(&mut manifest, &json!(first)).unwrap(), [""; 0]);
+        assert_eq!(dir.read(ANOTHER_BACKUP), ANOTHER, "{at}");
+        // the other one does not use our compiler: the game's own is back with the program it was set aside for
+        let (dll, text, compiler) = match last {
+            70 => ("game/dxgi.dll", "ReShade v1", "vs_5_1, 64-bit"),
+            _ => (
+                "game/d3d9.dll",
+                "ReShade, 32-bit",
+                "the game's own, too old",
+            ),
+        };
+        assert_eq!(dir.read(dll), text, "{at}");
+        assert_eq!(dir.read("game/d3dcompiler_47.dll"), compiler, "{at}");
+        assert_eq!(dir.at("game/dxgi.dll").exists(), last == 70, "{at}");
+        let mut manifest = dir.manifest(); // what is on disk says the same
+        assert_eq!(disable(&mut manifest, &json!(last)).unwrap(), [""; 0]);
+        assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+        dir.remove("game/dxgi.dll");
+        dir.assert_off(&at);
+    }
+}
+
+#[test]
+fn a_file_set_aside_comes_back_when_ours_is_missing_also_beside_another_entry() {
+    for (name, theirs) in [("dxgi.dll", ANOTHER), (COMPILER, "the game's own, too old")] {
+        // after a change of API the files are the other entry's
+        for changed in [false, true] {
+            let at = format!("{name}, changed {changed}");
+            let dir = Dir::new();
+            let mut manifest = dir.manifest();
+            dir.write("game/dxgi.dll", ANOTHER);
+            replace(&dir, &mut manifest).unwrap();
+            shortcut(&dir, &mut manifest, false).unwrap();
+            if changed {
+                change_api(&dir, &mut manifest, 70, "d3d11").unwrap();
+            }
+            dir.remove(&format!("game/{name}"));
+            assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [""; 0], "{at}");
+            assert_eq!(dir.read(&format!("game/{name}")), theirs, "{at}");
+            disable(&mut manifest, &json!(71)).unwrap();
+            assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+            dir.remove("game/dxgi.dll");
+            dir.assert_off(&at);
         }
     }
 }
