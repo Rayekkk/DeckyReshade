@@ -101,7 +101,7 @@ export const ReshadePage: FC<{ state: State; working: boolean; run: Run }> = ({ 
         <PanelSectionRow>
           <ActionButton disabled={working} onClick={() => run(refreshRenodx)}
             description={<>
-              <div>{state.renodx.count ? `${state.renodx.count} RenoDX mods known${state.renodx.fetched_at ? `, list from ${ago(state.renodx.fetched_at)}` : ""}. Refreshed once a day.` : "The RenoDX mod list has not been loaded yet."}</div>
+              <div>{state.renodx.count ? `${state.renodx.count} RenoDX mods known${state.renodx.fetched_at ? `, list from ${ago(state.renodx.fetched_at)}` : ""}. Refreshed when Decky starts, at most once a day.` : "The RenoDX mod list has not been loaded yet."}</div>
               {state.renodx.error && <div style={warnText}>{state.renodx.error}</div>}
             </>}>
             Refresh RenoDX list

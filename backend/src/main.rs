@@ -680,8 +680,8 @@ impl Reshade {
         Ok(ok(Some(self.state()?)))
     }
 
-    /// Load the RenoDX wiki's mod list again (also once a day at startup). A failure keeps the old list, with the
-    /// reason in state.renodx.error.
+    /// Load the RenoDX wiki's mod list again (also at startup, at most once a day). A failure keeps the old list,
+    /// with the reason in state.renodx.error.
     async fn refresh_renodx(&self) -> Result<Value, Error> {
         match renodx::fetch_list(&self.cancel).await {
             Ok(mods) => {
