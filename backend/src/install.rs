@@ -39,7 +39,7 @@ pub const INI: &str = "ReShade.ini";
 pub const PRESET: &str = "ReShadePreset.ini";
 pub const LOG: &str = "ReShade.log";
 const ENGINE_INI: &str = "Engine.ini";
-/// a game file set aside while ours is in its place
+/// a file set aside while ours is in its place: the game's own compiler or another ReShade
 const BACKUP: &str = ".deckyreshade-backup";
 /// the temp files of 1.x, and of copy2
 const OLD_TMP: &str = ".reshade-tmp";
@@ -150,7 +150,7 @@ fn canonical(digits: &str) -> String {
 }
 
 /// appid -> {name, target_dir, exe, api, bits, files: {name: sha256}, wine?: {prefix, exe, dll}, backups?: {name:
-/// sha256 of the game's own file set aside}, engine_ini?: {path, existed, mode, sha256}, theirs?: `[names]`,
+/// sha256 of the file set aside}, engine_ini?: {path, existed, mode, sha256}, theirs?: `[names]`,
 /// replacing?: {name: sha256 before the write under way}}
 ///
 /// It is the only record of what the plugin put into game folders. A damaged file comes back from its last-good
@@ -1581,7 +1581,7 @@ fn another_put(manifest: &Manifest, key: &str, target_dir: &str, name: &str) -> 
 }
 
 /// Files another entry for the same folder also uses (a Steam game and a shortcut to its executable) stay, and become
-/// that entry's: the last one turned off removes them and puts the game's own back.
+/// that entry's: the last one turned off removes them and puts back what was set aside.
 fn hand_over(
     manifest: &mut Manifest,
     key: &str,

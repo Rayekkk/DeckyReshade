@@ -158,7 +158,7 @@ the official store stay installed, but get no update offers while it is selected
 | "…is a ReShade that DeckyReshade did not put there" | Press **Replace with ReShade …** on the game's page; the old file is kept and comes back when you turn ReShade off there |
 | "…already exists in the game folder and is not ours" | A mod uses the same file name; the plugin leaves it alone |
 | "…set aside earlier in the game folder, is another file…" | Two different files of yours have been in ReShade's place: in Desktop Mode, move or delete the one you do not need (`dxgi.dll` or `dxgi.dll.deckyreshade-backup`), then try again |
-| "Not updated to ReShade …, because their ReShade file is not the plugin's" | Something replaced the DLL since you turned ReShade on there; the game's page says what it is and what to do |
+| "Not updated to ReShade …, because their ReShade file is not the plugin's" | The DLL was there before you turned ReShade on, or something replaced it since; the game's page says what it is and what to do |
 | "The game's folder is not available" | Its SD card is out; put it back and try again |
 | Washed-out or too bright HDR | Turn on HDR in Steam's display settings, and use AutoHDR or RenoDX, not both |
 | "AutoHDR could not switch … to HDR" | The AutoHDR add-on does not work with this game; turn AutoHDR off for it, or use a RenoDX mod if there is one |

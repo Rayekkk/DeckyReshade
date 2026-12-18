@@ -45,8 +45,9 @@ Everything is set up from the Quick Access Menu. ReShade, shaders and mods are d
 authors.
 
 **Safety:** every DLL and add-on placed in a game folder is checked by SHA-256, and a file of the same name that is not
-the plugin's stops the setup. Turning ReShade off puts back the game's files and Wine settings. The plugin never
-removes anything from games on its own, so turn ReShade off in all games before you uninstall it.
+the plugin's stops the setup; another ReShade can be replaced with a button. Turning ReShade off puts back the files set
+aside and the Wine settings. The plugin never removes anything from games on its own, so turn ReShade off in all games
+before you uninstall it.
 
 > [!WARNING]
 > Files added to a game's folder can get you banned in games with anti-cheat. DeckyReshade shows a red warning on their pages.
