@@ -6,7 +6,7 @@ use dk::steam::fake::FakeSteam;
 use games::tests::pe;
 
 struct Rig {
-    reshade: Reshade,
+    reshade: Rc<Reshade>,
     steam: FakeSteam,
     /// the folder of the one game (10, "Game")
     game: PathBuf,
@@ -28,7 +28,7 @@ impl Rig {
         reshade.paths.home = steam.home.clone();
         reshade.cancel.cancel(); // every download stops at once
         let rig = Self {
-            reshade,
+            reshade: Rc::new(reshade),
             steam,
             game,
             dir,
@@ -43,6 +43,15 @@ impl Rig {
             .build()
             .unwrap();
         tokio::task::LocalSet::new().block_on(&rt, call).unwrap()
+    }
+
+    /// What the panel gets for a call of the started plugin.
+    fn call(&self, method: &str, args: Value) -> Value {
+        let ready = Ready::new();
+        ready.set();
+        let args = args.as_array().unwrap().clone();
+        let plugin = plugin(self.reshade.clone(), ready);
+        plugin.call(method, args).unwrap()
     }
 
     fn enable(&self, exe: &str, api: &str, autohdr: bool, renodx: &str) -> Value {
@@ -178,6 +187,35 @@ fn another_reshade_is_shown_and_replaced_only_when_asked() {
     std::fs::write(&dll, "a mod").unwrap();
     let found = json!([{"api": "dxgi", "reshade": false, "version": ""}]);
     assert_eq!(rig.page()["others"], found);
+}
+
+#[test]
+fn the_panel_replaces_another_reshade_only_with_a_plain_true() {
+    let rig = Rig::new("plain-true");
+    let dll = rig.game.join("dxgi.dll");
+    std::fs::write(&dll, "crosire's ReShade version '5.9.2.1758'").unwrap();
+    let before = rig.files();
+    let args = json!([10, "game.exe", "dxgi", false, ""]);
+    let enable = |replace: Option<Value>| {
+        let mut args = args.clone();
+        args.as_array_mut().unwrap().extend(replace);
+        rig.call("enable_game", args)
+    };
+    for replace in [
+        None,
+        Some(json!(false)),
+        Some(Value::Null),
+        Some(json!(1)),
+        Some(json!("true")),
+    ] {
+        refused(&enable(replace.clone()), "did not put there");
+        assert_eq!(rig.files(), before, "{replace:?}");
+    }
+    let answer = enable(Some(json!(true)));
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(std::fs::read(&dll).unwrap(), b"dll");
+    let state = rig.call("get_state", json!([]))["state"].clone();
+    assert_eq!(state["enabled"][0]["appid"], 10);
 }
 
 #[test]
