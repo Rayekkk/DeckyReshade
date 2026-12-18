@@ -418,6 +418,34 @@ test('shaders: the package list loads once, after a running job', async () => {
   assert.equal(h.calls.filter(c => c.name === 'load_packages').length, 1, 'once');
 });
 
+test('shaders: a failed package list says why and offers Try again, with a spinner only while it loads', async () => {
+  const h = panel();
+  let tree = await open(h, state());
+  find(tree, 'Field', 'Shaders').props.onActivate();
+  h.render();
+  assert.ok(find(h.render(), 'Spinner'), 'the first load');
+  const error = 'github.com could not be reached';
+  h.respond('load_packages', { ok: false, error, state: state({ job: { task: '', error } }) });
+  await settle();
+  tree = h.render();
+  assert.equal(find(tree, 'Spinner'), undefined, 'nothing is loading');
+  assert.ok(findText(find(tree, 'Field', 'Shader packages unavailable').props.description, error));
+  h.render();
+  assert.equal(h.calls.filter(c => c.name === 'load_packages').length, 1, 'not again by itself');
+  click(tree, 'Try again');
+  h.render();
+  tree = h.render();
+  assert.ok(find(tree, 'Spinner'), 'loading again');
+  assert.equal(button(tree, 'Try again'), undefined);
+  assert.equal(h.calls.filter(c => c.name === 'load_packages').length, 2);
+  h.respond('load_packages', ok(state({ shaders: { installed: ['standard-effects'], packages: [
+    { id: 'standard-effects', name: 'Standard effects', description: '', default: true, required: false }] } })));
+  await settle();
+  tree = h.render();
+  assert.ok(find(tree, 'ToggleField', 'Standard effects'));
+  assert.equal(find(tree, 'Field', 'Shader packages unavailable'), undefined);
+});
+
 test('with launch options: turning a game on copies its line once, and the page can copy it again', async () => {
   const h = panel();
   h.running = { appid: 80 };

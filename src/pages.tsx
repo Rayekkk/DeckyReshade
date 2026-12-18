@@ -3,25 +3,27 @@
 // Copyright (c) 2026 Rayek
 
 // The pages behind the main list: shaders, ReShade version, troubleshooting (About is DeckyKit's about.tsx).
-import { DropdownItem, PanelSection, PanelSectionRow, Spinner, ToggleField } from "@decky/ui";
-import { FC, useEffect, useRef } from "react";
+import { DropdownItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
+import { FC, useEffect, useRef, useState } from "react";
 import {
   checkReshade, getLogs, loadPackages, refreshRenodx, removeData, saveReport, setPackage, setSetting, setVersion, State,
   updateReshade, updateShaders,
 } from "./api";
 import { settle } from "@rayek/deckykit/frontend/result";
 import { ago, keepPage, NAME, okText, runLater, showText, versionLabel, warnText } from "./shared";
-import { ActionButton, confirmAction, infoRow, notify } from "@rayek/deckykit/frontend/ui";
+import { ActionButton, confirmAction, infoRow, notify, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { resetWizard, Run } from "./wizard";
 
 export const ShadersPage: FC<{ state: State; working: boolean; run: Run }> = ({ state, working, run }) => {
-  // The list loads as a job; while another job runs it waits for it instead of being refused, once per open.
+  // The list loads as a job; while another job runs it waits for it instead of being refused, once per open and
+  // again after Try again.
   const asked = useRef(false);
+  const [error, setError] = useState("");
   useEffect(() => {
     if (state.shaders.packages || working || asked.current) return;
     asked.current = true;
-    run(loadPackages);
-  }, [state.shaders.packages, working]);
+    run(loadPackages).then(r => { if (!r.ok) setError(r.error ?? "Failed"); });
+  }, [state.shaders.packages, working, error]);
   const installed = state.shaders.installed;
   return (
     <>
@@ -35,15 +37,17 @@ export const ShadersPage: FC<{ state: State; working: boolean; run: Run }> = ({ 
           </ActionButton>
         </PanelSectionRow>
       </PanelSection>
-      <PanelSection title="Packages">
-        {!state.shaders.packages && <PanelSectionRow><Spinner /></PanelSectionRow>}
-        {state.shaders.packages?.map(p => (
-          <PanelSectionRow key={p.id}>
-            <ToggleField label={p.name} description={p.description} disabled={working || p.required}
-              checked={installed.includes(p.id)} onChange={on => run(() => setPackage(p.id, on))} />
-          </PanelSectionRow>
-        ))}
-      </PanelSection>
+      {state.shaders.packages ? (
+        <PanelSection title="Packages">
+          {state.shaders.packages.map(p => (
+            <PanelSectionRow key={p.id}>
+              <ToggleField label={p.name} description={p.description} disabled={working || p.required}
+                checked={installed.includes(p.id)} onChange={on => run(() => setPackage(p.id, on))} />
+            </PanelSectionRow>
+          ))}
+        </PanelSection>
+      ) : statusPlaceholder({ title: "Packages", label: "Shader packages unavailable", error,
+        onRetry: () => { asked.current = false; setError(""); } })}
     </>
   );
 };

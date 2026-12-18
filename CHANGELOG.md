@@ -38,6 +38,8 @@ All notable changes to DeckyReshade, newest first.
 - The plugin works again after Decky crashed or was killed, without restarting the device, and a backend that stopped
   says so at once: restart Decky.
 - A Steam client without the game start and end event no longer stops the plugin from loading.
+- The Shaders page says why the package list could not be loaded and offers **Try again**, instead of showing a spinner
+  forever.
 - The saved report hides the name of your account in the paths of ReShade's log too.
 - One unusual entry in Steam's list of non-Steam games no longer hides the whole library.
 - An unusual section in the RenoDX wiki no longer stops the list from updating, and a damaged saved list no longer stops
