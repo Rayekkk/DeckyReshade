@@ -13,6 +13,11 @@
 //! state.job.error, which the panel shows until the user dismisses it. Every answer and file is the one
 //! DeckyReshade 1.x (Python) gave, so the games set up and the settings carry over.
 
+// dk::plugin's log macros, but the home folder is logged as ~ (diag::log); use no others
+macro_rules! info { ($($t:tt)*) => { $crate::diag::log(dk::plugin::Level::Info, &format!($($t)*)) } }
+macro_rules! warn { ($($t:tt)*) => { $crate::diag::log(dk::plugin::Level::Warning, &format!($($t)*)) } }
+macro_rules! error { ($($t:tt)*) => { $crate::diag::log(dk::plugin::Level::Error, &format!($($t)*)) } }
+
 mod diag;
 mod games;
 mod install;
@@ -27,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use dk::net::Cancel;
-use dk::plugin::{Plugin, error, info, warn};
+use dk::plugin::Plugin;
 use dk::rpc::{Boundary, Methods, Ready, fail, ok, with};
 use dk::update::{Config, Updates};
 use dk::{Error, json};
@@ -260,7 +265,7 @@ impl Reshade {
             stopping: Cell::new(false),
             cancel: Cancel::new(),
             tasks: RefCell::default(),
-            updates: Updates::new(config),
+            updates: Updates::new(config).log_to(diag::log),
             version,
             paths,
         }
@@ -1857,7 +1862,7 @@ fn spawn(plugin: &Rc<Reshade>, task: impl std::future::Future<Output = ()> + 'st
 }
 
 fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
-    let rpc = Boundary::new(Some(ready.clone()));
+    let rpc = Boundary::new(Some(ready.clone())).log_to(diag::log);
     let r = || reshade.clone();
     Plugin::new()
         .rpc(&rpc, "get_state", &[], &[], {

@@ -204,6 +204,12 @@ pub fn report(
     out.join("\n")
 }
 
+/// A line of the plugin's log. Users share that file, so it holds no account name either.
+pub fn log(level: dk::plugin::Level, message: &str) {
+    let home = dk::user_home().unwrap_or_default();
+    dk::plugin::log(level, &without_home(message, &home.to_string_lossy()));
+}
+
 /// The home folder as ~, also as Wine writes it (Z:\home\name) and as `repr` escapes that: it holds the account's name.
 pub fn without_home(text: &str, home: &str) -> String {
     let home = home.trim_end_matches('/');

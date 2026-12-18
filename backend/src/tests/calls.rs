@@ -400,3 +400,44 @@ fn a_native_game_is_not_supported() {
     refused(&page, "No Windows executable");
     assert_eq!(page["unsupported"], true);
 }
+
+/// What a shared log file would show. The log's path and the home folder are read from the environment, so the test
+/// runs itself again in a process that has them set.
+#[test]
+fn the_plugin_log_names_no_account() {
+    if std::env::var_os("DRL_PLUGIN_LOG").is_none() {
+        let home = std::env::temp_dir().join(format!("reshade-log-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::calls::the_plugin_log_names_no_account"])
+            .env("DRL_PLUGIN_LOG", home.join("plugin.log"))
+            .env("DECKY_USER_HOME", &home)
+            .env("TMPDIR", &home) // the fake Steam goes there
+            .output()
+            .unwrap();
+        let log = std::fs::read_to_string(home.join("plugin.log")).unwrap_or_default();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert!(log.contains("enable 10 done"), "{log}");
+        assert!(!log.contains(&*home.to_string_lossy()), "{log}");
+        return;
+    }
+    let rig = Rig::new("log");
+    let home = dk::user_home().unwrap().to_string_lossy().into_owned();
+    let prefix = rig.steam.root.join("steamapps/compatdata/10");
+    rig.steam
+        .file(&prefix.join("pfx/user.reg"), b"WINE REGISTRY Version 2\n");
+    assert_eq!(rig.enable("game.exe", "opengl32", false, "")["ok"], true);
+    // a folder that cannot be made: the path is in the line of the error
+    let shaders = rig.reshade.shaders_root();
+    let _ = std::fs::remove_dir_all(&shaders);
+    rig.steam.file(&shaders, b"a file");
+    rig.reshade.start().unwrap();
+    let answer = rig.run(rig.reshade.get_logs(&json!(10), &json!("")));
+    let log = answer["plugin"].as_str().unwrap();
+    let shown = |path: &Path| path.to_string_lossy().replace(&home, "~");
+    for path in [&prefix, &shaders] {
+        assert!(log.contains(&shown(path)), "{log}");
+    }
+    assert!(!log.contains(&home), "{log}");
+}

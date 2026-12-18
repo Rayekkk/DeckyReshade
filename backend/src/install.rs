@@ -839,7 +839,7 @@ pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
         && manifest.entry(&key).is_some()
         && let Err(e) = disable(manifest, &json!(setup.game.appid))
     {
-        dk::plugin::error!("enable {key}: not all undone, the next start tries again: {e}");
+        error!("enable {key}: not all undone, the next start tries again: {e}");
     }
     result
 }
@@ -1143,7 +1143,7 @@ pub fn refresh(
         match result {
             Ok(changed) => updated += usize::from(changed),
             Err(e) => {
-                dk::plugin::error!("refresh {key}: {e}");
+                error!("refresh {key}: {e}");
                 let name = entry.get("name").map_or(key, py::str_of);
                 failed.push(format!("{name} ({})", e.shown()));
             }
@@ -1227,13 +1227,13 @@ pub fn finish(manifest: &mut Manifest) -> Vec<String> {
             let _ = std::fs::remove_file(join(target, &with_suffix(name, OLD_TMP)));
         }
         if let Err(e) = dk::fs::sweep_temp(Path::new(target)) {
-            dk::plugin::warn!("leftover temp files in {target}: {e}");
+            warn!("leftover temp files in {target}: {e}");
         }
         if !entry.get("enabled_at").is_some_and(py::truthy) {
             let appid = serde_json::from_str(&key).unwrap_or(json!(key)); // a number, as the panel gives it
             match disable(manifest, &appid) {
                 Ok(_) => names.push(entry.get("name").map_or(key, py::str_of)),
-                Err(e) => dk::plugin::warn!("{key} is still half turned on: {e}"),
+                Err(e) => warn!("{key} is still half turned on: {e}"),
             }
         }
     }
