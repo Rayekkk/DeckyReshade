@@ -204,7 +204,7 @@ pub fn report(
     out.join("\n")
 }
 
-/// The home folder as ~, also as Wine writes it (Z:\home\name): it holds the account's name.
+/// The home folder as ~, also as Wine writes it (Z:\home\name) and as `repr` escapes that: it holds the account's name.
 pub fn without_home(text: &str, home: &str) -> String {
     let home = home.trim_end_matches('/');
     if home.is_empty() {
@@ -212,6 +212,7 @@ pub fn without_home(text: &str, home: &str) -> String {
     }
     text.replace(home, "~")
         .replace(&home.replace('/', "\\"), "~")
+        .replace(&home.replace('/', "\\\\"), "~")
 }
 
 #[cfg(test)]
@@ -226,6 +227,19 @@ mod tests {
             "exe: ~/Games/x.exe\nLoading Z:~\\homebrew\\a.fx"
         );
         assert_eq!(without_home(text, ""), text);
+    }
+
+    #[test]
+    fn an_error_listed_in_a_report_has_no_account_name() {
+        let log = json!({"errors": ["Failed to load 'Z:\\home\\ann\\homebrew\\Foo.fx'"]});
+        let text = report(
+            "now",
+            &[],
+            &[("Game".into(), vec![("log", log)], "".into())],
+            "",
+        );
+        let text = without_home(&text, "/home/ann");
+        assert!(text.contains("Foo.fx") && !text.contains("ann"), "{text}");
     }
 
     #[test]
