@@ -81,6 +81,24 @@ struct Pinned {
     sha256: &'static str,
 }
 
+/// Tests have no network: the file they put there is the pinned one.
+#[cfg(test)]
+const COMPILERS: [Pinned; 2] = [
+    Pinned {
+        bits: 64,
+        name: "d3dcompiler_47.dll",
+        size: 3,
+        sha256: "51a1f05af85e342e3c849b47d387086476282d5f50dc240c19216d6edfb1eb5a",
+    },
+    Pinned {
+        bits: 32,
+        name: "d3dcompiler_47_32.dll",
+        size: 3,
+        sha256: "51a1f05af85e342e3c849b47d387086476282d5f50dc240c19216d6edfb1eb5a",
+    },
+];
+
+#[cfg(not(test))]
 const COMPILERS: [Pinned; 2] = [
     Pinned {
         bits: 64,

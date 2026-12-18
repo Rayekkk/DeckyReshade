@@ -333,6 +333,45 @@ fn a_switch_names_the_games_it_did_not_reach() {
 }
 
 #[test]
+fn the_panel_is_told_which_games_a_switch_left_out() {
+    let rig = Rig::new("left-out");
+    let offer = |build: &str| {
+        for bits in [32, 64] {
+            let dll = format!("{build}/ReShade{bits}.dll");
+            rig.steam
+                .file(&rig.reshade.reshade_root().join(dll), build.as_bytes());
+        }
+    };
+    offer("6.4.1-addon");
+    let dll = rig.game.join("dxgi.dll");
+    rig.enable("game.exe", "dxgi", false, "");
+    std::fs::write(&dll, "a mod").unwrap();
+    let answer = rig.call("set_version", json!(["6.4.1"]));
+    assert_eq!(answer["ok"], true, "{answer}");
+    let told =
+        "Not updated to ReShade 6.4.1, because their ReShade file is not the plugin's: Game.";
+    let state = rig.call("get_state", json!([]))["state"].clone();
+    for job in [&answer["state"]["job"], &state["job"]] {
+        assert_eq!(job["task"], "");
+        assert!(job["error"].as_str().unwrap().starts_with(told), "{job}");
+    }
+    assert_eq!(std::fs::read(&dll).unwrap(), b"a mod");
+
+    // every game reached: nothing to say, and what the job already had to say stays
+    rig.disable();
+    std::fs::remove_file(&dll).unwrap();
+    rig.enable("game.exe", "dxgi", false, "");
+    offer("6.4.1");
+    *rig.reshade.note.borrow_mut() = "said before".into();
+    rig.run(async {
+        rig.reshade.switch_build("6.4.1", false).await?;
+        Ok(Value::Null)
+    });
+    assert_eq!(std::fs::read(&dll).unwrap(), b"6.4.1");
+    assert_eq!(*rig.reshade.note.borrow(), "said before");
+}
+
+#[test]
 fn a_refused_turn_on_says_why_and_touches_nothing() {
     let rig = Rig::new("refused");
     let outside = rig.steam.home.join("outside.exe");
