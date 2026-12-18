@@ -344,6 +344,41 @@ fn files_the_user_changed_stay_when_the_game_is_turned_off() {
 }
 
 #[test]
+fn search_paths_above_every_section_join_ours_at_once() {
+    for end in ["\n", "\r\n"] {
+        let text = ["EffectSearchPaths=C:\\mine", "x=1", "[OVERLAY]", "y=2"].join(end);
+        let once = with_shader_paths(&text, "/s");
+        assert_eq!(
+            once,
+            "[GENERAL]\nTextureSearchPaths=Z:\\s\\Textures\\**\n\n\
+             EffectSearchPaths=C:\\mine,Z:\\s\\Shaders\\**\nx=1\n[OVERLAY]\ny=2\n"
+        );
+        assert_eq!(with_shader_paths(&once, "/s"), once, "added once");
+    }
+    let out = with_shader_paths("TextureSearchPaths=\n", "/s");
+    assert_eq!(out.matches("TextureSearchPaths=").count(), 1, "{out}");
+}
+
+#[test]
+fn only_line_ends_end_a_line_of_an_ini() {
+    for c in "\x0b\x0c\x1c\x1d\x1e\u{85}\u{2028}\u{2029}".chars() {
+        let text = format!("[GENERAL]\nPresetPath=.\\a{c}b.ini\nEffectSearchPaths=C:\\a{c}b{c}\n");
+        let out = with_shader_paths(&text, "/s");
+        assert!(
+            out.contains(&format!("\nPresetPath=.\\a{c}b.ini\n")),
+            "{out:?}"
+        );
+        let paths = format!("\nEffectSearchPaths=C:\\a{c}b{c},Z:\\s\\Shaders\\**\n");
+        assert!(out.contains(&paths), "{out:?}");
+        assert_eq!(with_hdr(&text), format!("{text}\n[HDR]\nEnableHDR=1\n"));
+    }
+    assert_eq!(
+        with_hdr("[HDR]\rEnableHDR=0\rx=1"),
+        "[HDR]\nEnableHDR=1\nx=1\n"
+    );
+}
+
+#[test]
 fn an_existing_reshade_ini_keeps_what_the_user_has() {
     let text = "[OVERLAY]\nEffectSearchPaths=no\n[general]\nEffectSearchPaths=C:\\mine\nx=1\n";
     let once = with_shader_paths(text, "/s");
@@ -517,7 +552,7 @@ fn ini_lines() -> impl Strategy<Value = Vec<String>> {
         "[]",
     ];
     let key = "EnableHDR|enablehdr|r\\.x|R\\.X|EffectSearchPaths|TextureSearchPaths|[A-Za-zż]{1,5}";
-    let value = r"([a-z:\\*]{0,6},?){0,3}";
+    let value = r"([a-z:\\*\x0b\x0c\x1c-\x1e\u{85}\u{2028}\u{2029}]{0,6},?){0,3}";
     vec(
         prop_oneof![
             2 => select(sections.to_vec()).prop_map(str::to_owned),
@@ -773,20 +808,18 @@ proptest! {
         prop_assert!(in_order(&kept, &out.lines().collect::<Vec<_>>()), "{}", out);
     }
 
-    /// Every key is in a section, as ReShade writes them.
     #[test]
     fn our_shader_folders_join_the_users(
-        mut lines in ini_lines(),
+        lines in ini_lines(),
         end in select(vec!["\n", "\r\n"]),
     ) {
-        lines.insert(0, "[ADDON]".into());
         let out = with_shader_paths(&lines.join(end), "/s");
         prop_assert_eq!(&with_shader_paths(&out, "/s"), &out);
         let before: Vec<&str> = lines.iter().map(String::as_str).collect();
         let after: Vec<&str> = out.lines().collect();
         for (key, ours) in search_paths("/s") {
             let paths = |lines: &[&str]| -> Vec<String> {
-                let lists = lines.iter().filter_map(|l| l.trim().split_once('='));
+                let lists = lines.iter().filter_map(|l| l.trim_matches(' ').split_once('='));
                 let lists = lists.filter(|(k, _)| *k == key).flat_map(|(_, v)| v.split(','));
                 lists.filter(|p| !p.is_empty()).map(str::to_owned).collect()
             };

@@ -430,18 +430,21 @@ fn ini_text(shaders_dir: &str) -> String {
 /// An existing ReShade.ini with our shader folders added to its search paths (the user's paths stay).
 fn with_shader_paths(text: &str, shaders_dir: &str) -> String {
     let ours = search_paths(shaders_dir);
-    let mut lines: Vec<String> = py::splitlines(text)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut lines = py::lines(text.as_bytes());
+    let general = |l: &String| py::strip(l).to_uppercase() == "[GENERAL]";
+    if !lines.iter().any(general) {
+        // before the keys are read: those above every section are in it from now on
+        lines.splice(0..0, ["[GENERAL]".to_owned(), String::new()]);
+    }
     let (mut section, mut seen) = (String::new(), vec![]);
     for line in lines.iter_mut() {
-        let stripped = py::strip(line).to_owned();
+        let stripped = py::strip(line);
         if stripped.starts_with('[') {
             section = stripped.to_uppercase();
             continue;
         }
-        let Some((key, value)) = stripped.split_once('=') else {
+        let entry = line.trim_matches([' ', '\t']).to_owned();
+        let Some((key, value)) = entry.split_once('=') else {
             continue;
         };
         let Some((_, our)) = ours.iter().find(|(k, _)| *k == key) else {
@@ -457,38 +460,19 @@ fn with_shader_paths(text: &str, shaders_dir: &str) -> String {
             *line = format!("{key}={}", paths.join(","));
         }
     }
-    let missing: Vec<String> = ours
+    let missing = ours
         .iter()
         .filter(|(k, _)| !seen.iter().any(|s| s == k))
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect();
-    if !missing.is_empty() {
-        match lines
-            .iter()
-            .position(|l| py::strip(l).to_uppercase() == "[GENERAL]")
-        {
-            None => {
-                let mut head = vec!["[GENERAL]".to_owned()];
-                head.extend(missing);
-                head.push(String::new());
-                head.extend(lines);
-                lines = head;
-            }
-            Some(at) => {
-                lines.splice(at + 1..at + 1, missing);
-            }
-        }
-    }
+        .map(|(k, v)| format!("{k}={v}"));
+    let at = lines.iter().position(general).expect("added above") + 1;
+    lines.splice(at..at, missing);
     lines.join("\n") + "\n"
 }
 
 /// An INI text with values ({section: {key: value}}) set: an existing key gets the value, a missing one goes at the
 /// top of its section, a missing section at the end; everything else stays. Sections and keys match without case.
 fn with_values(text: &str, values: &Map<String, Value>) -> String {
-    let mut lines: Vec<String> = py::splitlines(text)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut lines = py::lines(text.as_bytes());
     for (section, keys) in values {
         let wanted = format!("[{section}]").to_lowercase();
         let pairs: Vec<(String, String)> = match keys {

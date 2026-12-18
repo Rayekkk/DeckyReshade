@@ -33,6 +33,8 @@ All notable changes to DeckyReshade, newest first.
 - Switching the add-on build back while the first switch still runs no longer leaves the panel showing the other build
   than games use.
 - A Steam game with a quote or a backslash in its name is in the list, under its correct name.
+- Turning ReShade on keeps the shader folders of a `ReShade.ini` without sections, and no longer splits a line with an
+  unusual character in a game's `ReShade.ini` or `Engine.ini`.
 
 **Plugin**
 
