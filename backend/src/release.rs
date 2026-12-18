@@ -12,7 +12,7 @@
 //!
 //! KNOWN lists the releases this plugin installs (one per minor version), each with the SHA-256 of both installers,
 //! checked on download. reshade.me publishes no checksums, so only these versions are ever installed: "latest" means
-//! the newest of them (FALLBACK). The homepage still tells when ReShade has a newer release, which the panel shows.
+//! the newest of them (`fallback`). The homepage still tells when ReShade has a newer release, which the panel shows.
 //! Proton's own d3dcompiler_47 cannot compile ReShade's effects, so Microsoft's is used, from Mozilla's fxc2
 //! repository at a fixed commit, checked against its SHA-256. The AutoHDR add-on (EndlesslyFlowering, MIT) comes from
 //! its GitHub release, also pinned by SHA-256.
@@ -317,9 +317,7 @@ pub async fn fetch(root: &Path, version: &str, addon: bool, cancel: &Cancel) -> 
             .await
             .map_err(|e| error(format!("ReShade {version} could not be downloaded: {e}.")))?;
         let (setup_, part_) = (setup.clone(), part.clone());
-        tokio::task::spawn_blocking(move || extract(&setup_, &part_))
-            .await
-            .map_err(|e| Error::new("PanicException", e.to_string()))??;
+        dk::blocking(move || extract(&setup_, &part_)).await?;
         std::fs::remove_file(&setup)?;
         rmtree(&folder);
         std::fs::rename(&part, &folder)?;
@@ -401,7 +399,7 @@ pub async fn fetch_autohdr(root: &Path, cancel: &Cancel) -> Result<(), Error> {
     .await
 }
 
-/// Remove ReShade builds other than the folder names in keep (each game holds its own copy).
+/// Remove ReShade builds other than the folder `keep` (each game holds its own copy).
 pub fn prune(root: &Path, keep: &str) {
     let Ok(names) = std::fs::read_dir(root) else {
         return;

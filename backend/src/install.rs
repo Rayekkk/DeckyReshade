@@ -88,7 +88,8 @@ pub fn dirname(path: &str) -> String {
     }
 }
 
-fn basename(path: &str) -> &str {
+/// `os.path.basename`.
+pub fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -101,39 +102,6 @@ fn text_field<'a>(entry: &'a Map<String, Value>, key: &str) -> Result<&'a str, E
         .get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| key_error(key))
-}
-
-/// The time as Python's `time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())`.
-fn now_iso() -> String {
-    let secs = now_secs();
-    let (y, m, d) = civil(secs.div_euclid(86400));
-    let rest = secs.rem_euclid(86400);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest / 60 % 60,
-        rest % 60
-    )
-}
-
-pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
-}
-
-/// (year, month, day) of days since 1970-01-01 (H. Hinnant).
-pub fn civil(days: i64) -> (i64, i64, i64) {
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
 /// dk_fs's validate hook: app id -> an entry with the fields everything here relies on.
@@ -379,7 +347,7 @@ fn set_dll_override(prefix: &str, exe: &str, dll: &str) -> Result<bool, Error> {
                 lines.pop();
             }
             lines.push(vec![]);
-            lines.push(format!("{} {}", section(exe), now_secs()).into_bytes());
+            lines.push(format!("{} {}", section(exe), dk::time::now_secs()).into_bytes());
             lines.push(value);
             lines.push(vec![]);
         }
@@ -631,11 +599,6 @@ pub fn engine_ini_path(prefix: &str, project: &str) -> String {
         }
     }
     String::new()
-}
-
-fn sha(data: &[u8]) -> String {
-    use sha2::Digest;
-    dk::fs::hex(&sha2::Sha256::digest(data))
 }
 
 fn mode_of(path: &Path) -> Result<u32, Error> {
@@ -898,7 +861,7 @@ fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
     let mut want: Vec<(String, String, Vec<u8>)> = vec![];
     for (name, src) in &setup.sources {
         let data = std::fs::read(src)?;
-        want.push((name.clone(), sha(&data), data));
+        want.push((name.clone(), dk::fs::sha256(&data), data));
     }
     let mut set_aside = None; // the game's own compiler, too old for ReShade: kept beside ours and put back on removal
     let (mut keep, mut theirs) = (vec![], vec![]);
@@ -1040,7 +1003,10 @@ fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
         {
             // recorded like a DLL: turning the feature off removes it again, unless the user's edits made it theirs
             let data = crlf(preset);
-            record(&mut shared.entry, [(PRESET, sha(&data).as_str())]);
+            record(
+                &mut shared.entry,
+                [(PRESET, dk::fs::sha256(&data).as_str())],
+            );
             shared.save()?;
             write_text(&preset_path, &data)?;
         }
@@ -1054,7 +1020,9 @@ fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
         set_engine_ini(&mut shared, &engine_ini.path, &engine_ini.values)
             .map_err(|e| wrap("could not change the game's Engine.ini", e))?;
     }
-    shared.entry.insert("enabled_at".into(), json!(now_iso()));
+    shared
+        .entry
+        .insert("enabled_at".into(), json!(dk::time::now_iso()));
     for (k, v) in &setup.choices {
         shared.entry.insert(k.clone(), v.clone());
     }
@@ -1095,7 +1063,7 @@ fn set_engine_ini(
     let backup = with_suffix(path, BACKUP);
     if let Some(data) = &data
         && lexists(Path::new(&backup))
-        && dk::fs::sha256_file(Path::new(&backup))? != sha(data)
+        && dk::fs::sha256_file(Path::new(&backup))? != dk::fs::sha256(data)
     {
         return Err(error(format!(
             "{ENGINE_INI}{BACKUP} in the game's settings is not its {ENGINE_INI}; leaving both alone"
@@ -1103,7 +1071,7 @@ fn set_engine_ini(
     }
     shared.entry.insert(
         "engine_ini".into(),
-        json!({"path": path, "existed": data.is_some(), "mode": mode, "sha256": sha(&new)}),
+        json!({"path": path, "existed": data.is_some(), "mode": mode, "sha256": dk::fs::sha256(&new)}),
     );
     shared.save()?;
     if data.is_some() {
@@ -1198,7 +1166,7 @@ fn refresh_game(
             continue;
         };
         let data = std::fs::read(src)?;
-        let digest = sha(&data);
+        let digest = dk::fs::sha256(&data);
         if recorded == json!(digest) && entry.get("replacing").is_none() {
             continue;
         }

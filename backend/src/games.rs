@@ -19,6 +19,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
+use crate::install::{basename, dirname};
 use crate::py;
 
 /// Proxy DLL names ReShade can run as (it exports their entry points), in the order the panel lists them. dinput8
@@ -270,24 +271,6 @@ fn binary_map(data: &[u8], mut i: usize, depth: usize) -> Option<(Map<String, Va
         node.insert(key, value);
     }
     Some((node, i))
-}
-
-/// `os.path.basename` / `os.path.dirname` of a text path.
-fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
-fn dirname(path: &str) -> String {
-    match path.rfind('/') {
-        Some(at) => {
-            let head = &path[..at + 1];
-            match head.trim_end_matches('/') {
-                "" => head.to_owned(),
-                trimmed => trimmed.to_owned(),
-            }
-        }
-        None => String::new(),
-    }
 }
 
 /// Non-Steam games (Steam shortcuts) that start a Windows .exe through Proton.
@@ -659,7 +642,7 @@ fn entries(dir: &Path) -> Option<Vec<(OsString, bool, bool)>> {
 }
 
 /// Executables worth offering for one game, best first, and whether it ships anti-cheat:
-/// `{"candidates": [{"exe": path relative to install_dir, "bits"}], "anticheat"}`. `os.walk` from the top, linked
+/// (`[{"exe": path relative to install_dir, "bits"}]`, anti-cheat). `os.walk` from the top, linked
 /// folders listed but not entered. shortcut: an executable whose path is not UTF-8 is not offered (Python listed it
 /// with `\udcXX` escapes), rare in Steam folders.
 pub fn inspect(game: &Game) -> (Vec<Map<String, Value>>, bool) {

@@ -452,9 +452,9 @@ fn unpack_within(
     Ok(out)
 }
 
-/// Download one package and put its files into root/Shaders and root/Textures; returns how many files. The archive
-/// is checked and unpacked to a temp folder first, so a failed download changes nothing.
-pub async fn install(root: &Path, package: &Value, cancel: &Cancel) -> Result<usize, Error> {
+/// Download one package and put its files into root/Shaders and root/Textures. The archive is checked
+/// and unpacked to a temp folder first, so a failed download changes nothing.
+pub async fn install(root: &Path, package: &Value, cancel: &Cancel) -> Result<(), Error> {
     let (id, name) = (
         text_of(package, "id").to_owned(),
         py::str_of(&package["name"]),
@@ -481,7 +481,7 @@ pub async fn install(root: &Path, package: &Value, cancel: &Cancel) -> Result<us
             name.clone(),
         );
         let (root, part, id) = (root.to_owned(), part.clone(), id.clone());
-        tokio::task::spawn_blocking(move || {
+        dk::blocking(move || {
             let files = unpack(&archive_, &files_, &package_, &name_)?;
             if !files.iter().any(|f| f.to_lowercase().ends_with(".fx")) {
                 return Err(error(format!("{name_} contains no effect files.")));
@@ -514,10 +514,9 @@ pub async fn install(root: &Path, package: &Value, cancel: &Cancel) -> Result<us
             index.insert(id, json!(sorted));
             drop_files(&root, &stale, &index);
             save_index(&root, &index)?;
-            Ok(files.len())
+            Ok(())
         })
         .await
-        .map_err(|e| Error::new("PanicException", e.to_string()))?
     }
     .await;
     let _ = std::fs::remove_dir_all(&part);

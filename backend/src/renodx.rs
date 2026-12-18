@@ -11,7 +11,8 @@
 //! Engine-wide mods ("Multi-Game Mods": ENGINES) are offered only for the games their own tables list, as
 //! `<game> (<engine>)` with the table's note, and installed from here only where that game is working and its note
 //! asks for nothing the plugin cannot do (BY_HAND). An Unreal Engine Extended game whose note starts with
-//! "Engine.ini" gets its HDR values (ENGINE_INI, or only those after "Only add") and the mod's Upgrade Path set to Off.
+//! "Engine.ini" gets its HDR values (`engine_ini_all`, or only those after "Only add") and the mod's Upgrade Path set
+//! to Off.
 //!
 //! A file is installed only from a known author's GitHub release and only when it matches the SHA-256 GitHub reports
 //! for that release asset and is a Windows DLL of the expected bitness. Mods are kept as the JSON the list was saved
@@ -117,7 +118,7 @@ fn engine_ini_all() -> Map<String, Value> {
     value.as_object().cloned().expect("an object")
 }
 
-/// The Engine.ini values a game's note asks for (all of ENGINE_INI, or only the ones after "Only add").
+/// The Engine.ini values a game's note asks for (all of `engine_ini_all`, or only the ones after "Only add").
 fn engine_ini(note: &str) -> Map<String, Value> {
     let lowered = note.to_lowercase();
     let Some(at) = lowered.find("only add") else {
@@ -389,9 +390,7 @@ pub async fn fetch_list(cancel: &Cancel) -> Result<Vec<Value>, Error> {
         .await
         .map_err(|e| error(format!("Could not load the RenoDX mod list: {e}.")))?;
     let text = String::from_utf8_lossy(&data).into_owned();
-    tokio::task::spawn_blocking(move || parse(&text))
-        .await
-        .map_err(|e| Error::new("PanicException", e.to_string()))?
+    dk::blocking(move || parse(&text)).await
 }
 
 /// A mod's name as text ("" when the saved list holds something else).
@@ -399,7 +398,7 @@ pub fn name_of(m: &Value) -> &str {
     m.get("name").and_then(Value::as_str).unwrap_or("")
 }
 
-/// The mods (their indices) by key and by base_key, for match(): built once per list, not once per game.
+/// The mods (their indices) by key and by base_key, for `find`: built once per list, not once per game.
 pub struct Index(
     std::collections::HashMap<String, Vec<usize>>,
     std::collections::HashMap<String, Vec<usize>>,

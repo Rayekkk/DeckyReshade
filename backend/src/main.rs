@@ -104,8 +104,8 @@ fn utc_offset() -> i64 {
 
 /// The local time: (YYYYmmdd-HHMMSS, YYYY-mm-dd HH:MM:SS).
 fn local_stamps() -> (String, String) {
-    let secs = install::now_secs() + utc_offset();
-    let (y, m, d) = install::civil(secs.div_euclid(86400));
+    let secs = dk::time::now_secs() + utc_offset();
+    let (y, m, d) = dk::time::civil(secs.div_euclid(86400));
     let rest = secs.rem_euclid(86400);
     let (h, mi, s) = (rest / 3600, rest / 60 % 60, rest % 60);
     (
@@ -401,7 +401,6 @@ impl Reshade {
         bits: &Value,
         autohdr: bool,
         renodx_file: Option<&str>,
-        version: Option<(&str, bool)>,
     ) -> Result<Vec<(String, String)>, Error> {
         sources(
             &self.reshade_root(),
@@ -410,17 +409,14 @@ impl Reshade {
             bits,
             autohdr,
             renodx_file,
-            match version {
-                Some(v) => (v.0.to_owned(), v.1),
-                None => {
-                    let release = self.release.borrow();
-                    let version = release
-                        .get("version")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    (version, release.get("addon").is_some_and(py::truthy))
-                }
+            {
+                let release = self.release.borrow();
+                let version = release
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                (version, release.get("addon").is_some_and(py::truthy))
             },
         )
     }
@@ -798,15 +794,11 @@ impl Reshade {
             Work::Update => self.update().await,
             Work::LoadPackages => self.ensure_packages().await.map(|_| ()),
             Work::InstallPackage(package) => {
-                shaders::install(&self.shaders_root(), &package, &self.cancel)
-                    .await
-                    .map(|_| ())
+                shaders::install(&self.shaders_root(), &package, &self.cancel).await
             }
             Work::RemovePackage(id) => {
                 let root = self.shaders_root();
-                tokio::task::spawn_blocking(move || shaders::remove(&root, &id))
-                    .await
-                    .map_err(|e| Error::new("PanicException", e.to_string()))?
+                dk::blocking(move || shaders::remove(&root, &id)).await
             }
             Work::UpdateShaders => {
                 for package in self.ensure_packages().await? {
@@ -1025,15 +1017,14 @@ impl Reshade {
             }
         }
         let roots = [self.reshade_root(), self.shaders_root(), self.renodx_root()];
-        tokio::task::spawn_blocking(move || -> Result<(), Error> {
+        dk::blocking(move || {
             for path in roots {
                 let _ = std::fs::remove_dir_all(&path);
                 std::fs::create_dir_all(&path)?;
             }
             Ok(())
         })
-        .await
-        .map_err(|e| Error::new("PanicException", e.to_string()))??;
+        .await?;
         self.release.borrow_mut().clear();
         self.save_release()?;
         *self.packages.borrow_mut() = None;
@@ -1383,8 +1374,7 @@ impl Reshade {
                         .await?;
                 }
             }
-            let sources =
-                self.sources(&api, &json!(info.bits), hdr, renodx_file.as_deref(), None)?;
+            let sources = self.sources(&api, &json!(info.bits), hdr, renodx_file.as_deref())?;
             let settings = mod_
                 .as_ref()
                 .and_then(|m| m.get("settings"))

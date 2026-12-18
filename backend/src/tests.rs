@@ -77,13 +77,7 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
     let (dir, reshade) = with_addon_build("enable-hdr");
     let game_dir = dir.join("game");
     std::fs::create_dir_all(&game_dir).unwrap();
-    // Minimal 64-bit PE header so read_pe detects 64-bit executable.
-    let mut pe = vec![0u8; 128];
-    pe[0..2].copy_from_slice(b"MZ");
-    pe[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
-    pe[0x40..0x44].copy_from_slice(b"PE\0\0");
-    pe[0x44..0x46].copy_from_slice(&0x8664u16.to_le_bytes());
-    std::fs::write(game_dir.join("game.exe"), &pe).unwrap();
+    std::fs::write(game_dir.join("game.exe"), games::tests::pe(64, &[])).unwrap();
 
     *reshade.games.borrow_mut() = vec![games::Game {
         appid: 42,

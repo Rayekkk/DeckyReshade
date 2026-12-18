@@ -30,7 +30,6 @@ dependencies = [
  "deckykit",
  "regex",
  "serde_json",
- "sha2",
  "tokio",
  "unicode-normalization",
  "zip",
