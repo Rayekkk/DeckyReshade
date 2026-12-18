@@ -55,6 +55,8 @@ Known differences from 1.1.0, not in the cases:
 - A game's `ReShade.ini` with search paths above every section and no `[GENERAL]` gets ours added to them at once; 1.1.0
   wrote the key a second time. Only `\n`, `\r\n` and `\r` end a line of `ReShade.ini` and `Engine.ini`; 1.1.0 also split
   lines at U+000B, U+000C, U+001C to U+001E, U+0085, U+2028 and U+2029.
+- A comma in a folder name in the search paths of `ReShade.ini` stays written as `,,`, as ReShade does it, in the user's
+  folders and in ours; 1.1.0 made it a single comma, which ReShade reads as two folders.
 - An app manifest whose appid has non-ASCII digits is skipped (1.1.0 read them as digits).
 - A `shortcuts.vdf` nested more than 900 levels deep is skipped (1.1.0 failed the library scan with RecursionError);
   a shortcut entry that is not a map is skipped (1.1.0 failed the scan).

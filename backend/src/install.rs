@@ -50,6 +50,8 @@ const CLOSE_FIRST: &str = "close the game first: Wine writes its settings back w
 
 static EXE_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9_ .+()-]+\.exe\z").unwrap());
+/// An element of a list in ReShade.ini as it is written there: ",," is a comma inside it. ReShade drops empty ones.
+static INI_ELEMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?:[^,]|,,)+").unwrap());
 
 pub fn error(message: impl Into<String>) -> Error {
     Error::new("InstallError", message)
@@ -409,9 +411,9 @@ fn wine_path(path: &str) -> String {
     format!("Z:{}", path.replace('/', "\\"))
 }
 
-/// ReShade.ini keys -> our folder for them, searched recursively as the official installer sets it up.
+/// ReShade.ini keys -> our folder for them as written there, searched recursively as the official installer sets it up.
 fn search_paths(shaders_dir: &str) -> [(&'static str, String); 2] {
-    let root = wine_path(shaders_dir);
+    let root = wine_path(shaders_dir).replace(',', ",,");
     [
         ("EffectSearchPaths", format!("{root}\\Shaders\\**")),
         ("TextureSearchPaths", format!("{root}\\Textures\\**")),
@@ -454,7 +456,7 @@ fn with_shader_paths(text: &str, shaders_dir: &str) -> String {
             continue;
         }
         seen.push(key.to_owned());
-        let mut paths: Vec<&str> = value.split(',').filter(|p| !p.is_empty()).collect();
+        let mut paths: Vec<&str> = INI_ELEMENT.find_iter(value).map(|m| m.as_str()).collect();
         if !paths.contains(&our.as_str()) {
             paths.push(our);
             *line = format!("{key}={}", paths.join(","));

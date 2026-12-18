@@ -794,6 +794,33 @@ fn an_existing_reshade_ini_keeps_what_the_user_has() {
 }
 
 #[test]
+fn a_comma_in_a_shader_folder_stays_escaped() {
+    let ours = r"Z:\s\Shaders\**";
+    for (users, kept) in [
+        (r"C:\a,,b", r"C:\a,,b,"),
+        (r"C:\a,,b,D:\c", r"C:\a,,b,D:\c,"),
+        (r"C:\a,,,D:\c", r"C:\a,,,D:\c,"), // "C:\a," and "D:\c"
+        (r"C:\a,,", r"C:\a,,,"),
+        // an empty element would join the next comma into an escaped one
+        (r"C:\a,", r"C:\a,"),
+        (r",C:\a", r"C:\a,"),
+        ("", ""),
+    ] {
+        let once = with_shader_paths(&format!("[GENERAL]\nEffectSearchPaths={users}\n"), "/s");
+        let want = format!("\nEffectSearchPaths={kept}{ours}\n");
+        assert!(once.contains(&want), "{users}: {once}");
+        assert_eq!(with_shader_paths(&once, "/s"), once, "added once");
+    }
+    // the folder of ours has one
+    let fresh = ini_text("/a,b");
+    assert!(
+        fresh.contains("\nEffectSearchPaths=Z:\\a,,b\\Shaders\\**\n"),
+        "{fresh}"
+    );
+    assert_eq!(with_shader_paths(&fresh, "/a,b"), fresh);
+}
+
+#[test]
 fn an_engine_ini_in_utf_16_is_read_and_written_as_such() {
     let dir = Dir::new();
     let ini = dir.at("cfg/Engine.ini");
@@ -1032,6 +1059,21 @@ fn read_ini(text: &str, section: &str, key: &str) -> Option<String> {
         .map(|(_, v)| v.to_owned())
 }
 
+/// A list as ReShade reads it (ini_file.cpp): ",," is a comma inside an element; empty elements left out.
+fn read_list(value: &str) -> Vec<String> {
+    let mut list = vec![String::new()];
+    let mut chars = value.trim_matches([' ', '\t']).chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == ',' && chars.next_if_eq(&',').is_none() {
+            list.push(String::new());
+        } else {
+            list.last_mut().unwrap().push(c);
+        }
+    }
+    list.retain(|e| !e.is_empty());
+    list
+}
+
 fn set_values() -> Map<String, Value> {
     let values = json!({"HDR": {"EnableHDR": "1"}, "/Script/Engine.X": {"r.x": "3", "r.y": "0"}});
     values.as_object().unwrap().clone()
@@ -1267,16 +1309,17 @@ proptest! {
     fn our_shader_folders_join_the_users(
         lines in ini_lines(),
         end in select(vec!["\n", "\r\n"]),
+        dir in select(vec!["/s", "/a,b", "/a,,b,"]),
     ) {
-        let out = with_shader_paths(&lines.join(end), "/s");
-        prop_assert_eq!(&with_shader_paths(&out, "/s"), &out);
+        let out = with_shader_paths(&lines.join(end), dir);
+        prop_assert_eq!(&with_shader_paths(&out, dir), &out);
         let before: Vec<&str> = lines.iter().map(String::as_str).collect();
         let after: Vec<&str> = out.lines().collect();
-        for (key, ours) in search_paths("/s") {
+        for (key, folder) in [("EffectSearchPaths", "Shaders"), ("TextureSearchPaths", "Textures")] {
+            let ours = format!("{}\\{folder}\\**", wine_path(dir));
             let paths = |lines: &[&str]| -> Vec<String> {
                 let lists = lines.iter().filter_map(|l| l.trim_matches(' ').split_once('='));
-                let lists = lists.filter(|(k, _)| *k == key).flat_map(|(_, v)| v.split(','));
-                lists.filter(|p| !p.is_empty()).map(str::to_owned).collect()
+                lists.filter(|(k, _)| *k == key).flat_map(|(_, v)| read_list(v)).collect()
             };
             let mut found = paths(&after);
             prop_assert!(found.contains(&ours), "{out}");
