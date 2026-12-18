@@ -309,7 +309,7 @@ test('standard build: what is on can be turned off, and a change drops what cann
   await settle();
   const enable = h.calls.find(c => c.name === 'enable_game');
   assert.ok(enable, 'changing the API sets the game up again');
-  assert.deepEqual(enable.args, [80, 'GoW.exe', 'd3d11', false, '']);
+  assert.deepEqual(enable.args, [80, 'GoW.exe', 'd3d11', false, '', false]);
   h.respond('enable_game', { ok: true });
   await settle();
   assert.deepEqual([h.applied, h.copied], [[], []], 'launch options are left alone');
@@ -340,6 +340,52 @@ test('a refused change says why, also on the page', async () => {
   find(tree, 'ToggleField', 'ReShade in this game').props.onChange(true);
   tree = h.render();
   assert.equal(find(tree, 'Field', 'Could not complete'), undefined, 'the next action clears it');
+});
+
+test('another ReShade in the game folder: said, and replaced only with its button', async () => {
+  const h = panel();
+  h.running = { appid: 80 };
+  const off = { enabled: false, api: null, renodx: { installed: '', auto: '', mod: null } };
+  const shown = async info => {
+    h.respond('get_game', gameInfo(info));
+    await settle();
+    return h.render();
+  };
+  let tree = await open(h, state());
+  find(tree, 'Field', 'This game: Hades').props.onActivate();
+  h.render();
+  const label = 'Replace with ReShade 6.8.0';
+  tree = await shown({ ...off, others: [{ api: 'dxgi', reshade: true, version: '5.9.2' }] });
+  assert.ok(findText(tree, 'has ReShade 5.9.2 that'));
+  assert.equal(findText(tree, 'gets no updates'), undefined);
+  // only where ReShade would go: with another API picked its file is not in the way
+  find(tree, 'DropdownItem', 'Graphics API').props.onChange({ data: 'd3d9' });
+  h.render();
+  assert.equal(button(h.render(), label), undefined);
+  find(h.render(), 'DropdownItem', 'Graphics API').props.onChange({ data: 'auto' });
+  h.render();
+  click(h.render(), label);
+  await settle();
+  assert.deepEqual(h.calls.find(c => c.name === 'enable_game').args, [80, 'GoW.exe', 'dxgi', false, '', true]);
+  assert.ok(button(h.render(), label).props.disabled, 'not twice');
+  h.respond('enable_game', { ok: true });
+  await settle();
+  // a game set up whose file was replaced since
+  tree = await shown({ ...off, enabled: true, api: 'dxgi', others: [{ api: 'dxgi', reshade: true, version: '' }] });
+  assert.ok(findText(tree, 'has ReShade that DeckyReshade did not put there, so it gets no updates'));
+  assert.ok(button(tree, label));
+});
+
+test('a file that is not ReShade in its place is said, with no button', async () => {
+  const h = panel();
+  h.running = { appid: 80 };
+  const tree = await open(h, state());
+  find(tree, 'Field', 'This game: Hades').props.onActivate();
+  h.render();
+  h.respond('get_game', gameInfo({ others: [{ api: 'dxgi', reshade: false, version: '' }] }));
+  await settle();
+  assert.ok(findText(h.render(), 'dxgi.dll in the game\'s folder was replaced by a file that is not ReShade'));
+  assert.equal(button(h.render(), 'Replace with ReShade 6.8.0'), undefined);
 });
 
 test('setup wizard: a failed call goes back to the summary; a finished setup shows how to use it', async () => {

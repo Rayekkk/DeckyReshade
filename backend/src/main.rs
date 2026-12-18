@@ -824,7 +824,7 @@ impl Reshade {
         release::fetch(&root, version, addon, &self.cancel).await?;
         release::fetch_compilers(&root, &self.cancel).await?;
         let (renodx_root, owned) = (self.renodx_root(), version.to_owned());
-        let (refreshed, failed) = self
+        let done = self
             .change(move |m| {
                 Ok(install::refresh(m, |e| {
                     let api = e.get("api").and_then(Value::as_str).unwrap_or("");
@@ -853,12 +853,10 @@ impl Reshade {
         self.save_release()?;
         let kept = release::variant(version, addon);
         release::prune(&self.reshade_root(), &kept);
-        info!("ReShade {kept} in use, {refreshed} game(s) updated");
-        if !failed.is_empty() {
-            *self.note.borrow_mut() = format!(
-                "ReShade {version} is in use, but these games still have the old one: {}. Turn ReShade off and on again there.",
-                failed.join(", ")
-            );
+        info!("ReShade {kept} in use, {} game(s) updated", done.updated);
+        let note = switch_note(version, &done);
+        if !note.is_empty() {
+            *self.note.borrow_mut() = note;
         }
         Ok(())
     }
@@ -1132,6 +1130,18 @@ impl Reshade {
                 .await
                 .map_err(|e| Error::new("PanicException", e.to_string()))?
         };
+        let others = {
+            let set_up = entry.as_ref().and_then(|e| e.get("target_dir"));
+            let folder = set_up.and_then(Value::as_str).unwrap_or(&folder).to_owned();
+            let bits = chosen["bits"].as_u64().unwrap_or(0) as u32;
+            let build = self.installed().unwrap_or_default();
+            let build =
+                release::dll_path(&self.reshade_root(), &build, self.addon_installed(), bits);
+            let entry = entry.clone();
+            let there = install::of_folder(&self.manifest.borrow(), &folder);
+            dk::blocking(move || Ok(install::others(&folder, entry.as_ref(), &there, &build)))
+                .await?
+        };
         let field = |k: &str| {
             entry
                 .as_ref()
@@ -1139,7 +1149,7 @@ impl Reshade {
                 .cloned()
                 .unwrap_or(Value::Null)
         };
-        let extra = pairs([
+        let mut extra = pairs([
             ("candidates", json!(candidates)),
             ("exe", chosen["exe"].clone()),
             ("bits", chosen["bits"].clone()),
@@ -1162,11 +1172,15 @@ impl Reshade {
             ),
             ("log", log),
         ]);
+        if !others.is_empty() {
+            extra.insert("others".into(), json!(others));
+        }
         Ok(with(ok(None), &extra))
     }
 
     /// Set ReShade up for one game, with AutoHDR or a RenoDX mod (by its name in the list); when it already is with
-    /// other choices, that is undone first. A RenoDX mod is downloaded again each time (snapshot builds).
+    /// other choices, that is undone first. A RenoDX mod is downloaded again each time (snapshot builds). `replace`:
+    /// another ReShade in the place of ours is set aside, and put back when the game is turned off.
     async fn enable_game(
         &self,
         appid: &Value,
@@ -1174,6 +1188,7 @@ impl Reshade {
         api: &Value,
         autohdr: &Value,
         renodx_name: &Value,
+        replace: bool,
     ) -> Result<Value, Error> {
         let Some(game) = self.game(appid) else {
             return Ok(fail(NOT_FOUND, None));
@@ -1361,6 +1376,14 @@ impl Reshade {
             ));
         }
         let before = self.manifest.borrow().entry(&key).cloned();
+        // replaced once: turned off and on for another choice, their ReShade is back in between and goes aside again
+        let target = install::dirname(&install::join(&game.install_dir, exe));
+        let replace = replace
+            || before.as_ref().is_some_and(|e| {
+                e.get("target_dir") == Some(&json!(target))
+                    && e.get("backups")
+                        .is_some_and(|b| b.get(format!("{api}.dll")).is_some())
+            });
         let result: Result<(), Error> = async {
             if hdr {
                 self.ensure_autohdr().await?;
@@ -1375,8 +1398,18 @@ impl Reshade {
                     && py::eq(&get("renodx_file", Value::Null), &choices["renodx_file"]);
                 if !same {
                     let appid_value = json!(game.appid);
-                    self.change(move |m| install::disable(m, &appid_value))
-                        .await?;
+                    let build = release::dll_path(
+                        &self.reshade_root(),
+                        &self.installed().unwrap_or_default(),
+                        self.addon_installed(),
+                        info.bits,
+                    );
+                    let (api_, appid_) = (api.clone(), game.appid);
+                    self.change(move |m| {
+                        install::check_dll(m, appid_, &target, &api_, info.bits, &build, replace)?;
+                        install::disable(m, &appid_value)
+                    })
+                    .await?;
                 }
             }
             let sources = self.sources(&api, &json!(info.bits), hdr, renodx_file.as_deref())?;
@@ -1406,6 +1439,7 @@ impl Reshade {
                     hdr,
                     settings,
                     engine_ini,
+                    replace,
                     choices,
                 };
                 install::enable(m, &setup)
@@ -1783,6 +1817,25 @@ impl Reshade {
     }
 }
 
+/// What the panel says after a switch that did not reach every game; empty when it did.
+fn switch_note(version: &str, done: &install::Refreshed) -> String {
+    let mut notes = vec![];
+    if !done.failed.is_empty() {
+        notes.push(format!(
+            "ReShade {version} is in use, but these games still have the old one: {}. Turn ReShade off and on again there.",
+            done.failed.join(", ")
+        ));
+    }
+    if !done.left.is_empty() {
+        notes.push(format!(
+            "Not updated to ReShade {version}, because their ReShade file is not the plugin's: {}. Open the game's page \
+             to see what to do.",
+            done.left.join(", ")
+        ));
+    }
+    notes.join(" ")
+}
+
 /// `{name: file}` of one game's ReShade build (Python's `_sources`).
 fn sources(
     reshade_root: &Path,
@@ -1986,12 +2039,15 @@ fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
             &rpc,
             "enable_game",
             &["appid", "exe", "api", "autohdr", "renodx"],
-            &[],
+            &[("replace", json!(false))],
             {
                 let s = r();
-                move |[a, e, p, h, r]| {
+                move |[a, e, p, h, r, replace]| {
                     let s = s.clone();
-                    async move { s.enable_game(&a, &e, &p, &h, &r).await }
+                    async move {
+                        s.enable_game(&a, &e, &p, &h, &r, replace == json!(true))
+                            .await
+                    }
                 }
             },
         )

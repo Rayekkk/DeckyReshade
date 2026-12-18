@@ -67,6 +67,9 @@ export interface GameInfo extends Result<never> {
   detected_api?: string;
   detected_how?: "imports" | "strings" | "default";
   anticheat?: boolean;
+  // DLLs in the place of ReShade's that are not the plugin's: another ReShade (with its version), or in a game set up
+  // also any other file
+  others?: { api: string; reshade: boolean; version: string }[];
   enabled?: boolean;
   api?: string | null;
   autohdr?: boolean;
@@ -91,7 +94,7 @@ export const updateShaders = callable<[], Result<State>>("update_shaders");
 export const removeData = callable<[], Result<State>>("remove_data");
 export const refreshRenodx = callable<[], Result<State>>("refresh_renodx");
 export const getGame = callable<[number, string, string], GameInfo>("get_game");
-export const enableGame = callable<[number, string, string, boolean, string], ToggleResult>("enable_game");
+export const enableGame = callable<[number, string, string, boolean, string, boolean], ToggleResult>("enable_game");
 export const disableGame = callable<[number], ToggleResult>("disable_game");
 export const getRenodxMods = callable<[], Result<never> & { mods?: { name: string; status: string }[] }>("get_renodx_mods");
 export const sessionStarted = callable<[number], Result<never> & { managed?: boolean }>("session_started");

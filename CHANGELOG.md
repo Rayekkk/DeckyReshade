@@ -7,6 +7,8 @@ All notable changes to DeckyReshade, newest first.
 ### ✨ Added
 
 - **ReShade:** version 6.9.0. With **Latest**, every game set up gets it by itself; 6.8.0 can still be picked.
+- **Games:** a ReShade that DeckyReshade did not put in a game's folder can be replaced with the plugin's: the game's page
+  shows it with its version and a button. The file is kept and comes back when you turn ReShade off there.
 
 ### 🔧 Changed
 
@@ -25,7 +27,7 @@ All notable changes to DeckyReshade, newest first.
 - Turning ReShade off no longer deletes a DLL that was in the game folder before and is the same as the plugin's; it
   stays, and the message names it.
 - Switching the ReShade version tells which games could not be updated (a full disk, an SD card that is out) instead of
-  reporting success for all of them.
+  reporting success for all of them, and names the games it left alone because their ReShade file is not the plugin's.
 - Turning ReShade off for a game no longer takes its files away from another entry for the same folder, such as a
   non-Steam shortcut to the same executable; the last one turned off removes them.
 - Two games that share an engine-wide RenoDX mod can be turned on at the same time; one of them could fail while both

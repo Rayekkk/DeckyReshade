@@ -68,7 +68,7 @@ with its RenoDX status. A game's page has three parts:
 
 | Part | What is in it |
 |---|---|
-| **ReShade** | The switch, and when ReShade last started in the game with its errors |
+| **ReShade** | The switch, and when ReShade last started in the game with its errors; **Replace with ReShade …** when the folder has a ReShade DeckyReshade did not put there |
 | **HDR** | **Open display settings** when HDR is off in Steam; **AutoHDR** and what its last start did; the game's **RenoDX mod** with its status, maintainer and the list's note in a frame (green working, yellow in progress, red anything else), **Use the RenoDX mod**, **Update RenoDX mod**, and **Another RenoDX mod** when the match is wrong or missing |
 | **Advanced** | **Executable** (the one running right now is marked), **Graphics API** (Auto, or DirectX 10/11/12, Direct3D 8/9, 10, 11, 12, OpenGL, or dinput8 as a last resort) and **Show ReShade log** |
 
@@ -155,7 +155,10 @@ the official store stay installed, but get no update offers while it is selected
 | Errors under "Last start" | **Show ReShade log** names the failing effect; **Update shaders**, or turn that effect off in ReShade |
 | Every effect fails with "unrecognized compiler target 'vs_5_1'" | The game's own shader compiler is too old for DirectX 12: turn ReShade off and on again for the game, and DeckyReshade puts a newer one in (the game's is kept) |
 | "No Windows executable found" | Steam runs the native Linux version; force Proton in the game's compatibility settings |
-| "…already exists in the game folder and is not ours" | Another ReShade or a mod uses the same file name; the plugin leaves it alone |
+| "…is a ReShade that DeckyReshade did not put there" | Press **Replace with ReShade …** on the game's page; the old file is kept and comes back when you turn ReShade off there |
+| "…already exists in the game folder and is not ours" | A mod uses the same file name; the plugin leaves it alone |
+| "…set aside earlier in the game folder, is another file…" | Two different files of yours have been in ReShade's place: in Desktop Mode, move or delete the one you do not need (`dxgi.dll` or `dxgi.dll.deckyreshade-backup`), then try again |
+| "Not updated to ReShade …, because their ReShade file is not the plugin's" | Something replaced the DLL since you turned ReShade on there; the game's page says what it is and what to do |
 | "The game's folder is not available" | Its SD card is out; put it back and try again |
 | Washed-out or too bright HDR | Turn on HDR in Steam's display settings, and use AutoHDR or RenoDX, not both |
 | "AutoHDR could not switch … to HDR" | The AutoHDR add-on does not work with this game; turn AutoHDR off for it, or use a RenoDX mod if there is one |
@@ -179,8 +182,8 @@ install, so the plugin never removes anything from games on its own. Then **Trou
 files** deletes ReShade, add-ons and shaders. To clean a game by hand:
 
 - delete the ReShade DLL (`dxgi.dll`, `d3d9.dll`, … next to its executable), `d3dcompiler_47.dll` if the game did
-  not ship one (or rename `d3dcompiler_47.dll.deckyreshade-backup` back to it), `AutoHDR.addon*` and
-  `renodx-*.addon*`;
+  not ship one, `AutoHDR.addon*` and `renodx-*.addon*`; then rename any file ending in `.deckyreshade-backup` there
+  back to its name;
 - an OpenGL or Direct3D 10 game also has a `DllOverrides` key for its executable under `Software\Wine\AppDefaults`
   in its prefix's `user.reg`;
 - an Unreal Engine game set up with Engine.ini has `Engine.ini.deckyreshade-backup` beside its `Engine.ini`
@@ -228,11 +231,13 @@ Next to the executable go ReShade under the API's name, `d3dcompiler_47.dll` for
 use and a `ReShade.ini` pointing at the shared shader folders. A game that ships its own `d3dcompiler_47.dll` keeps it
 when it can build Shader Model 5.1; an older one (Windows 8.1's, which fails every DirectX 12 effect) is set aside as
 `d3dcompiler_47.dll.deckyreshade-backup` and put back when you turn ReShade off. Files are only
-ever added: a file of the same name that is not ours stops the setup, every file is recorded with its
+ever added: a file of the same name that is not ours stops the setup (another ReShade can be set aside the same way with
+the button on the game's page), every file is recorded with its
 SHA-256 before it is written and removed only while it still matches; one that was there before with the same content is
 used and stays. Turning ReShade on either finishes or is undone, at the next start when it was interrupted. `ReShade.ini`, your presets and `ReShade.log` stay as your
 settings; the first AutoHDR preset the plugin writes goes with AutoHDR while you have not changed it.
-A ReShade update replaces only the files that still match what was installed.
+A ReShade update replaces only the files that still match what was installed, and names the games whose ReShade file does
+not.
 
 For OpenGL and Direct3D 10 the plugin adds `"<api>"="native,builtin"` under
 `Software\Wine\AppDefaults\<exe>\DllOverrides` in the prefix's `user.reg`, only while no process runs in

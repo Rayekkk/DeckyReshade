@@ -99,8 +99,8 @@ export const copyLaunchOptions = async (name: string, api: string) => {
 // Turn ReShade on or off for one game. Returns why it failed (also shown as a toast titled with the game), "" when
 // it worked.
 export const applyGame = async (appid: number, name: string, on: boolean, exe = "", api = "", autohdr = false,
-  renodx = "") => {
-  const res = await settle(on ? enableGame(appid, exe, api, autohdr, renodx) : disableGame(appid));
+  renodx = "", replace = false) => {
+  const res = await settle(on ? enableGame(appid, exe, api, autohdr, renodx, replace) : disableGame(appid));
   if (!res.ok) {
     notify(name, res.error ?? "Failed");
     return res.error ?? "Failed";

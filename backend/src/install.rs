@@ -7,7 +7,8 @@
 //! Rules that make rollback safe:
 //!   * DLLs are only ever added; a file of the same name that is not ours stops the install (another ReShade, a
 //!     mod), except a d3dcompiler_47.dll the game ships itself: ReShade uses it as it is when it builds Shader Model
-//!     5.1, else it is set aside (d3dcompiler_47.dll.deckyreshade-backup) for ours and put back on removal,
+//!     5.1, else it is set aside (d3dcompiler_47.dll.deckyreshade-backup) for ours and put back on removal; another
+//!     ReShade is set aside the same way, but only when the user asks for it (`Setup::replace`),
 //!   * the manifest records every file with its sha256 before we write it, and we delete only files whose hash still
 //!     matches; a file that was there already with the same bytes is used as it is and never ours (`theirs`),
 //!   * a turn-on that fails takes out what it put in; one cut off (a kill, a power loss) has no `enabled_at` yet and is
@@ -21,6 +22,7 @@
 //!
 //! The manifest's entries stay the JSON Python wrote (key order included), so either version reads the other's.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -29,7 +31,7 @@ use dk::fs::{Content, WriteOptions};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::games::Game;
+use crate::games::{APIS, Game};
 use crate::py;
 
 pub const COMPILER: &str = "d3dcompiler_47.dll";
@@ -46,6 +48,8 @@ const REGISTRY: &str = "user.reg";
 const WINE_OVERRIDE: &str = "native,builtin";
 /// APIs Wine would otherwise take from itself (checked on Proton 9 and 11)
 pub const WINE_APIS: [&str; 2] = ["opengl32", "d3d10"];
+/// read of a DLL to tell whether it is a ReShade (one is about 5 MB)
+const MAX_DLL: u64 = 64 << 20;
 const CLOSE_FIRST: &str = "close the game first: Wine writes its settings back when it exits";
 
 static EXE_NAME: LazyLock<Regex> =
@@ -220,6 +224,153 @@ impl Manifest {
     pub fn entry(&self, key: &str) -> Option<&Map<String, Value>> {
         self.entries.get(key).and_then(Value::as_object)
     }
+}
+
+/// The version in a ReShade DLL of any origin (its log line; empty when it has none), `None` for another file.
+fn reshade_version(path: &Path) -> Option<String> {
+    static LINE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+        regex::bytes::Regex::new(r"crosire's ReShade version '(\d+\.\d+\.\d+)?").unwrap()
+    });
+    let mut data = vec![];
+    let file = std::fs::File::open(path).ok()?;
+    file.take(MAX_DLL).read_to_end(&mut data).ok()?;
+    let version = LINE.captures(&data)?.get(1).map(|v| v.as_bytes());
+    Some(String::from_utf8_lossy(version.unwrap_or_default()).into_owned())
+}
+
+/// DLLs in the place of ReShade's that are neither ours nor the build in use (`build`): for a game set up, whatever
+/// has taken the place of its DLL; for another game, every ReShade in `folder`.
+/// `set_up_there`: the entries of that folder (`of_folder`).
+pub fn others(
+    folder: &str,
+    entry: Option<&Map<String, Value>>,
+    set_up_there: &[Map<String, Value>],
+    build: &Path,
+) -> Vec<Value> {
+    let set_up = entry.and_then(|e| e.get("api")).and_then(Value::as_str);
+    let mut current = None;
+    let mut found = vec![];
+    for api in APIS {
+        let path = Path::new(folder).join(format!("{api}.dll"));
+        if set_up.is_some_and(|a| a != api) || !path.is_file() {
+            continue;
+        }
+        let Ok(digest) = dk::fs::sha256_file(&path) else {
+            continue;
+        };
+        let current = current.get_or_insert_with(|| dk::fs::sha256_file(build).ok());
+        if current.as_ref() == Some(&digest)
+            || put_there(set_up_there, &format!("{api}.dll"), &digest)
+        {
+            continue;
+        }
+        let version = reshade_version(&path);
+        if set_up.is_some() || version.is_some() {
+            found.push(json!({"api": api, "reshade": version.is_some(), "version": version.unwrap_or_default()}));
+        }
+    }
+    found
+}
+
+/// Every game set up in that folder: a Steam game and a shortcut to its executable share their files.
+pub fn of_folder(manifest: &Manifest, folder: &str) -> Vec<Map<String, Value>> {
+    let entries = manifest.entries.values().filter_map(Value::as_object);
+    let here =
+        |e: &&Map<String, Value>| e.get("target_dir").and_then(Value::as_str) == Some(folder);
+    entries.filter(here).cloned().collect()
+}
+
+/// Those of them for a program of the same bitness: the others' files do not work in it.
+fn of_bits(mut there: Vec<Map<String, Value>>, bits: &Value) -> Vec<Map<String, Value>> {
+    there.retain(|e| e.get("bits") == Some(bits));
+    there
+}
+
+/// Whether one of them put this file there.
+fn put_there(set_up_there: &[Map<String, Value>], name: &str, digest: &str) -> bool {
+    set_up_there.iter().any(|e| ours(e, name, digest))
+}
+
+/// Whether another file in the place of ReShade's DLL may be set aside for it: only a ReShade, when the user asks for
+/// it, with no different file set aside before.
+fn may_set_aside(
+    target: &str,
+    dll: &str,
+    digest: &str,
+    there: &[Map<String, Value>],
+    replace: bool,
+) -> Result<(), Error> {
+    let path = join(target, dll);
+    if put_there(there, dll, digest) {
+        return Err(error(format!(
+            "{dll} in this folder is for another game entry, whose program has another bitness; turn ReShade off there \
+             first"
+        )));
+    }
+    if reshade_version(Path::new(&path)).is_none() {
+        return Err(error(format!(
+            "{dll} already exists in the game folder and is not ours (another ReShade or a mod?); leaving it alone"
+        )));
+    }
+    if !replace {
+        return Err(error(format!(
+            "{dll} in the game folder is a ReShade that DeckyReshade did not put there; leaving it alone. The game's \
+             page has a button that replaces it (if you do not see it, turn ReShade off here first)."
+        )));
+    }
+    backup_free(&path, dll, digest)
+}
+
+/// Refuses when a different file was set aside under that name before.
+fn backup_free(path: &str, name: &str, digest: &str) -> Result<(), Error> {
+    let backup = PathBuf::from(with_suffix(path, BACKUP));
+    if !lexists(&backup) || dk::fs::sha256_file(&backup).is_ok_and(|b| b == digest) {
+        return Ok(());
+    }
+    Err(error(format!(
+        "{name}{BACKUP}, set aside earlier in the game folder, is another file than {name}; leaving both alone. Move \
+         or delete one of them, then try again."
+    )))
+}
+
+/// Refuses when ReShade's DLL could not go into `target`; asked before a game is turned off to be set up again, so that
+/// it stays on as it is.
+pub fn check_dll(
+    manifest: &Manifest,
+    appid: u64,
+    target: &str,
+    api: &str,
+    bits: u32,
+    build: &Path,
+    replace: bool,
+) -> Result<(), Error> {
+    let dll = format!("{api}.dll");
+    let Ok(digest) = dk::fs::sha256_file(Path::new(&join(target, &dll))) else {
+        return Ok(()); // nothing there, or a dangling link
+    };
+    let there = of_folder(manifest, target);
+    // this game's own file goes when it is turned off, unless the folder's other entry has it in use for another bitness
+    let key = appid.to_string();
+    let own = manifest.entry(&key).is_some_and(|e| {
+        e.get("target_dir").and_then(Value::as_str) == Some(target) && ours(e, &dll, &digest)
+    });
+    let stays = manifest.entries.iter().any(|(k, e)| {
+        let listed = e.get("theirs").and_then(Value::as_array);
+        *k != key
+            && e.get("target_dir").and_then(Value::as_str) == Some(target)
+            && e.get("bits") != Some(&json!(bits))
+            && (e.get("files").and_then(|f| f.get(&dll)).is_some()
+                || listed.is_some_and(|t| t.contains(&json!(dll))))
+    });
+    if own && !stays {
+        return Ok(());
+    }
+    if put_there(&of_bits(there.clone(), &json!(bits)), &dll, &digest)
+        || dk::fs::sha256_file(build).is_ok_and(|b| b == digest)
+    {
+        return Ok(());
+    }
+    may_set_aside(target, &dll, &digest, &there, replace)
 }
 
 fn sm51(path: &Path) -> Result<bool, Error> {
@@ -790,6 +941,8 @@ pub struct Setup<'a> {
     /// more ReShade.ini values (a RenoDX mod's), when given
     pub settings: Option<Map<String, Value>>,
     pub engine_ini: Option<EngineIni>,
+    /// the user asked for it: another ReShade in the place of ours is set aside
+    pub replace: bool,
     /// what the record also keeps: the choices made in the panel
     pub choices: Map<String, Value>,
 }
@@ -809,10 +962,16 @@ fn wrap(what: &str, e: Error) -> Error {
     }
 }
 
-/// Install ReShade for one game; a game that was off is left as it was when that fails.
+/// Install ReShade for one game; when that fails, a game that was off is left as it was, and one whose file was already
+/// being set aside is turned off, which puts it back.
 pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
     let key = setup.game.appid.to_string();
+    let on = |m: &Manifest| {
+        m.entry(&key)
+            .is_some_and(|e| e.get("enabled_at").is_some_and(py::truthy))
+    };
     let off = manifest.entry(&key).is_none_or(Map::is_empty);
+    let was_on = on(manifest);
     let result = turn_on(manifest, setup);
     #[cfg(test)] // a killed process undoes nothing
     if let Err(e) = &result
@@ -821,7 +980,7 @@ pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
         return result;
     }
     if result.is_err()
-        && off
+        && (off || (was_on && !on(manifest)))
         && manifest.entry(&key).is_some()
         && let Err(e) = disable(manifest, &json!(setup.game.appid))
     {
@@ -849,7 +1008,11 @@ fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
         let data = std::fs::read(src)?;
         want.push((name.clone(), dk::fs::sha256(&data), data));
     }
-    let mut set_aside = None; // the game's own compiler, too old for ReShade: kept beside ours and put back on removal
+    // the game's own compiler, too old for ReShade, or another ReShade: kept beside ours and put back on removal
+    let mut set_aside = vec![];
+    let dll = format!("{}.dll", setup.api);
+    let there = of_folder(manifest, &target);
+    let same_bits = of_bits(there.clone(), &json!(setup.bits));
     let (mut keep, mut theirs) = (vec![], vec![]);
     for (name, digest_wanted, data) in want {
         let path = Path::new(&target).join(&name);
@@ -872,13 +1035,32 @@ fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
                 theirs.push(name); // there before us: it works, and stays when the game is turned off
                 continue;
             }
+            Some(digest) if put_there(&same_bits, &name, digest) => {
+                keep.push((name, digest_wanted, data)); // an older build of ours, from the folder's other entry
+                continue;
+            }
             _ => {}
         }
         if name == COMPILER && digest.is_some() {
             if sm51(&path)? {
                 continue; // the game's own compiler works for ReShade too
             }
-            set_aside = digest;
+            set_aside.push((name.clone(), digest.unwrap_or_default()));
+            keep.push((name, digest_wanted, data));
+            continue;
+        }
+        if name == dll
+            && let Some(digest) = digest
+        {
+            may_set_aside(&target, &name, &digest, &there, setup.replace)?;
+            if known
+                .get("theirs")
+                .and_then(Value::as_array)
+                .is_some_and(|t| t.contains(&json!(name)))
+            {
+                theirs.push(name.clone()); // until it is set aside
+            }
+            set_aside.push((name.clone(), digest));
             keep.push((name, digest_wanted, data));
             continue;
         }
@@ -927,22 +1109,22 @@ fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
         }
     }
     let copied = (|| -> Result<(), Error> {
-        if let Some(aside) = &set_aside {
-            let path = join(&target, COMPILER);
+        for (name, aside) in &set_aside {
+            let path = join(&target, name);
             let backup = with_suffix(&path, BACKUP);
-            if lexists(Path::new(&backup)) && dk::fs::sha256_file(Path::new(&backup))? != *aside {
-                return Err(error(format!(
-                    "{COMPILER}{BACKUP} in the game folder is not the game's {COMPILER}; leaving both alone"
-                )));
-            }
+            backup_free(&path, name, aside)?;
             // recorded first: put back on removal even if the plugin stops right after the move
             let backups = shared
                 .entry
                 .entry("backups")
                 .or_insert_with(|| Value::Object(Map::new()));
             if let Value::Object(backups) = backups {
-                backups.insert(COMPILER.into(), json!(aside));
+                backups.insert(name.clone(), json!(aside));
             }
+            if let Some(Value::Array(theirs)) = shared.entry.get_mut("theirs") {
+                theirs.retain(|t| t != name);
+            }
+            shared.entry.shift_remove("enabled_at"); // also in a game that was on: cut off here, finish puts it back
             shared.store();
             shared.save()?;
             std::fs::rename(&path, &backup)?;
@@ -1114,37 +1296,64 @@ fn undo_engine_ini(entry: &mut Map<String, Value>, kept: &mut Vec<String>) -> Re
     Ok(())
 }
 
-/// Bring every game's files up to a new build; returns how many games were updated, and which could not be (name and
-/// reason). `sources_for(entry)` gives {name: file}. Only files that are still ours are replaced, so nothing the user
+/// What `refresh` did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Refreshed {
+    /// games that got new files
+    pub updated: usize,
+    /// games that could not (name and reason)
+    pub failed: Vec<String>,
+    /// games left alone: their ReShade DLL is not ours
+    pub left: Vec<String>,
+}
+
+/// Bring every game's files up to a new build. `sources_for(entry)` gives {name: file}. Only files that are still ours are replaced, so nothing the user
 /// put there is touched; a running game keeps the DLL it loaded.
 pub fn refresh(
     manifest: &mut Manifest,
     sources_for: impl Fn(&Map<String, Value>) -> Result<Vec<(String, String)>, Error>,
-) -> (usize, Vec<String>) {
-    let (mut updated, mut failed) = (0, vec![]);
+) -> Refreshed {
+    let mut done = Refreshed::default();
     let keys: Vec<String> = manifest.entries.keys().cloned().collect();
     for key in keys {
         let entry = manifest.entry(&key).cloned().unwrap_or_default();
         let result = sources_for(&entry).and_then(|s| refresh_game(manifest, &key, &s));
         match result {
-            Ok(changed) => updated += usize::from(changed),
+            Ok((changed, left)) => {
+                done.updated += usize::from(changed);
+                if left {
+                    warn!("refresh {key}: its ReShade DLL is not ours, left alone");
+                    done.left.push(entry.get("name").map_or(key, py::str_of));
+                }
+            }
             Err(e) => {
                 error!("refresh {key}: {e}");
                 let name = entry.get("name").map_or(key, py::str_of);
-                failed.push(format!("{name} ({})", e.shown()));
+                done.failed.push(format!("{name} ({})", e.shown()));
             }
         }
     }
-    (updated, failed)
+    done
 }
 
+/// Whether the game got new files, and whether its ReShade DLL was left alone as not ours.
 fn refresh_game(
     manifest: &mut Manifest,
     key: &str,
     sources: &[(String, String)],
-) -> Result<bool, Error> {
+) -> Result<(bool, bool), Error> {
     let mut entry = manifest.entry(key).cloned().unwrap_or_default();
     let target = entry["target_dir"].as_str().unwrap_or("").to_owned();
+    let dll = format!("{}.dll", text_field(&entry, "api")?);
+    let bits = entry.get("bits").cloned().unwrap_or_default();
+    let there = of_bits(of_folder(manifest, &target), &bits); // the folder's other entry may have put a newer one there
+    let build = sources.iter().find(|(name, _)| *name == dll);
+    let left = dk::fs::sha256_file(Path::new(&join(&target, &dll))).is_ok_and(|found| {
+        !put_there(&there, &dll, &found)
+            && build.is_some_and(|(_, src)| {
+                dk::fs::sha256_file(Path::new(src)).is_ok_and(|wanted| wanted != found)
+            })
+    });
     let mut new = vec![];
     for (name, src) in sources {
         let recorded = entry.get("files").and_then(|f| f.get(name)).cloned();
@@ -1161,12 +1370,12 @@ fn refresh_game(
         }
         let path = join(&target, name);
         let found = dk::fs::sha256_file(Path::new(&path)).ok();
-        if found.is_some_and(|f| f == digest || ours(&entry, name, &f)) {
+        if found.is_some_and(|f| f == digest || put_there(&there, name, &f)) {
             new.push((name.clone(), digest, data));
         }
     }
     if new.is_empty() {
-        return Ok(false);
+        return Ok((false, left));
     }
     record(
         &mut entry,
@@ -1187,7 +1396,7 @@ fn refresh_game(
     entry.shift_remove("replacing");
     manifest.entries.insert(key.into(), Value::Object(entry));
     manifest.save()?;
-    Ok(true)
+    Ok((true, left))
 }
 
 /// What an earlier run left unfinished: temp files in the folders of games set up, and games whose turn-on or turn-off
@@ -1306,7 +1515,7 @@ pub fn disable(manifest: &mut Manifest, appid: &Value) -> Result<Vec<String>, Er
         let path = Path::new(&target_dir).join(name);
         let backup = PathBuf::from(with_suffix(&s(&path), BACKUP));
         let result = (|| -> Result<(), Error> {
-            if !backup.exists() {
+            if !lexists(&backup) {
                 return Ok(());
             }
             if !lexists(&path) {
@@ -1369,13 +1578,24 @@ fn hand_over(
             if let Some(Value::Array(theirs)) = other.get_mut("theirs") {
                 theirs.retain(|t| t != name);
             }
-            for (part, value) in [("files", Some(&*digest)), ("backups", backups.get(name))] {
+            let path = Path::new(target_dir).join(name);
+            if backups.contains_key(name) && !lexists(&path) {
+                return true; // a replacement that failed: the file set aside goes back, and the other's page tells
+            }
+            // of two records the one of the file that is there now
+            let current = dk::fs::sha256_file(&path).is_ok_and(|d| *digest == json!(d));
+            for (part, value, newer) in [
+                ("files", Some(&*digest), current),
+                ("backups", backups.get(name), false),
+            ] {
                 let Some(value) = value.cloned() else {
                     continue;
                 };
                 let part = other.entry(part).or_insert_with(|| json!({}));
-                if let Value::Object(part) = part {
-                    part.entry(name.clone()).or_insert(value);
+                if let Value::Object(part) = part
+                    && (newer || !part.contains_key(name))
+                {
+                    part.insert(name.clone(), value);
                 }
             }
             backups.shift_remove(name);

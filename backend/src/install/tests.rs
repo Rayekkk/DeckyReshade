@@ -114,6 +114,7 @@ impl Dir {
                 path: self.text("cfg/Engine.ini"),
                 values: json!({"Sys": {"r.HDR": "1"}}).as_object().unwrap().clone(),
             }),
+            replace: false,
             choices: json!({"autohdr": true}).as_object().unwrap().clone(),
         };
         change(&mut setup);
@@ -237,21 +238,54 @@ fn a_new_build_names_the_games_it_could_not_reach() {
     dir.enable(&mut manifest).unwrap();
     std::fs::write(dir.at("src/dxgi.dll"), "ReShade v2").unwrap();
     std::fs::rename(dir.at("game"), dir.at("out")).unwrap(); // its SD card is out
-    let (updated, failed) = refresh(&mut manifest, |_| Ok(dir.sources()));
-    assert_eq!(updated, 0);
-    assert_eq!(failed, ["Game (its folder is not available)"]);
+    let refreshed = |updated, failed: &[&str], left: &[&str]| Refreshed {
+        updated,
+        failed: failed.iter().map(|&f| f.into()).collect(),
+        left: left.iter().map(|&l| l.into()).collect(),
+    };
+    let done = refresh(&mut manifest, |_| Ok(dir.sources()));
+    let out = refreshed(0, &["Game (its folder is not available)"], &[]);
+    assert_eq!(done, out);
     std::fs::rename(dir.at("out"), dir.at("game")).unwrap();
-    assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())), (1, vec![]));
-    assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())), (0, vec![]));
+    let done = refresh(&mut manifest, |_| Ok(dir.sources()));
+    assert_eq!(done, refreshed(1, &[], &[]));
+    let done = refresh(&mut manifest, |_| Ok(dir.sources()));
+    assert_eq!(done, refreshed(0, &[], &[]));
     assert_eq!(
         std::fs::read(dir.at("game/dxgi.dll")).unwrap(),
         b"ReShade v2"
     );
-    // the user's own since: left alone, and no failure
+    // the user's own since: left alone, and said
     std::fs::write(dir.at("game/dxgi.dll"), "theirs").unwrap();
     std::fs::write(dir.at("src/dxgi.dll"), "ReShade v3").unwrap();
-    assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())), (0, vec![]));
+    let done = refresh(&mut manifest, |_| Ok(dir.sources()));
+    assert_eq!(done, refreshed(0, &[], &["Game"]));
     assert_eq!(std::fs::read(dir.at("game/dxgi.dll")).unwrap(), b"theirs");
+    // also when the switch goes back to the build recorded for it
+    dir.write("src/dxgi.dll", "ReShade v2");
+    let done = refresh(&mut manifest, |_| Ok(dir.sources()));
+    assert_eq!(done, refreshed(0, &[], &["Game"]));
+    // the rest of the game's files are still brought up to date
+    std::fs::write(dir.at("src/AutoHDR.addon64"), "AutoHDR 2").unwrap();
+    let done = refresh(&mut manifest, |_| Ok(dir.sources()));
+    assert_eq!(done, refreshed(1, &[], &["Game"]));
+    // deleted: nothing of anyone's in the way
+    dir.remove("game/dxgi.dll");
+    let done = refresh(&mut manifest, |_| Ok(dir.sources()));
+    assert_eq!(done, refreshed(0, &[], &[]));
+}
+
+#[test]
+fn a_dll_that_was_there_before_us_is_named_once_the_build_is_newer() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("game/dxgi.dll", "ReShade v1");
+    dir.enable(&mut manifest).unwrap();
+    let left = |m: &mut Manifest| refresh(m, |_| Ok(dir.sources())).left;
+    assert_eq!(left(&mut manifest), [""; 0]);
+    dir.write("src/dxgi.dll", "ReShade v2");
+    assert_eq!(left(&mut manifest), ["Game"]);
+    assert_eq!(dir.read("game/dxgi.dll"), "ReShade v1");
 }
 
 #[test]
@@ -266,7 +300,7 @@ fn a_new_build_cut_at_any_step_leaves_files_that_are_still_ours() {
     let dir = old();
     let mut manifest = dir.manifest();
     fault::record();
-    assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())).0, 1);
+    assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())).updated, 1);
     let steps = fault::steps().len();
     fault::clear();
     for step in 0..steps {
@@ -279,7 +313,7 @@ fn a_new_build_cut_at_any_step_leaves_files_that_are_still_ours() {
         assert_eq!(finish(&mut next), [""; 0], "step {step}");
         dir.assert_on(&format!("step {step}"));
         if step % 2 == 0 {
-            assert_eq!(refresh(&mut next, |_| Ok(dir.sources())).1, [""; 0]);
+            assert_eq!(refresh(&mut next, |_| Ok(dir.sources())).failed, [""; 0]);
             let now = std::fs::read(dir.at("game/dxgi.dll")).unwrap();
             assert_eq!(now, b"ReShade v2", "step {step}");
         }
@@ -328,6 +362,7 @@ fn two_entries_for_one_folder_share_its_files_until_the_last_is_off() {
             hdr: true,
             settings: None,
             engine_ini: None,
+            replace: false,
             choices: json!({"autohdr": true}).as_object().unwrap().clone(),
         };
         enable(&mut manifest, &setup).unwrap();
@@ -353,6 +388,409 @@ fn a_file_that_is_not_ours_stops_the_turn_on() {
     assert_eq!(std::fs::read(&dll).unwrap(), b"another mod");
     std::fs::remove_file(&dll).unwrap();
     dir.assert_off("refused");
+}
+
+const ANOTHER: &str = "crosire's ReShade version '5.9.2.1758' (64-bit)";
+const ANOTHER_BACKUP: &str = "game/dxgi.dll.deckyreshade-backup";
+
+/// Turned on with another ReShade to be set aside.
+fn replace(dir: &Dir, manifest: &mut Manifest) -> Result<(), Error> {
+    dir.enable_as(manifest, &dir.game(70, "game"), |s| s.replace = true)
+}
+
+#[test]
+fn another_reshade_is_set_aside_when_asked_and_comes_back() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("game/dxgi.dll", ANOTHER);
+    let e = dir.enable(&mut manifest).unwrap_err();
+    assert!(e.message().contains("did not put there"), "{e}");
+    assert!(manifest.entries.is_empty());
+    assert_eq!(dir.read("game/dxgi.dll"), ANOTHER);
+
+    for was_on in [false, true] {
+        if was_on {
+            dir.remove("game/dxgi.dll");
+            dir.enable(&mut manifest).unwrap();
+            dir.write("game/dxgi.dll", ANOTHER);
+        }
+        replace(&dir, &mut manifest).unwrap();
+        assert_eq!(dir.read("game/dxgi.dll"), "ReShade v1");
+        assert_eq!(dir.read(ANOTHER_BACKUP), ANOTHER);
+        // ours from here on: a new build reaches it
+        dir.write("src/dxgi.dll", "ReShade v2");
+        assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())).updated, 1);
+        dir.write("src/dxgi.dll", "ReShade v1");
+        assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [""; 0]);
+        assert_eq!(dir.read("game/dxgi.dll"), ANOTHER);
+        assert!(!dir.at(ANOTHER_BACKUP).exists());
+    }
+}
+
+#[test]
+fn replacing_takes_no_other_mods_file() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("game/dxgi.dll", "another mod, for ReShade");
+    let e = replace(&dir, &mut manifest).unwrap_err();
+    assert!(e.message().contains("leaving it alone"), "{e}");
+    // only the DLL that loads ReShade: an add-on naming it is not one
+    dir.remove("game/dxgi.dll");
+    dir.write("game/AutoHDR.addon64", ANOTHER);
+    let e = replace(&dir, &mut manifest).unwrap_err();
+    assert!(
+        e.message().contains("AutoHDR.addon64 already exists"),
+        "{e}"
+    );
+    dir.remove("game/AutoHDR.addon64");
+    // a copy set aside earlier that is another file: both stay, and the game stays on
+    dir.enable(&mut manifest).unwrap();
+    dir.write("game/dxgi.dll", ANOTHER);
+    dir.write(ANOTHER_BACKUP, "an older one");
+    let e = replace(&dir, &mut manifest).unwrap_err();
+    assert!(e.message().contains("leaving both alone"), "{e}");
+    assert_eq!(dir.read("game/dxgi.dll"), ANOTHER);
+    assert_eq!(dir.read(ANOTHER_BACKUP), "an older one");
+    assert!(manifest.entries["70"].get("enabled_at").is_some());
+}
+
+#[test]
+fn a_dll_that_was_there_before_us_is_replaced_too() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("src/dxgi.dll", ANOTHER);
+    dir.write("game/dxgi.dll", ANOTHER);
+    dir.enable(&mut manifest).unwrap();
+    dir.write("src/dxgi.dll", "ReShade v2");
+    replace(&dir, &mut manifest).unwrap();
+    assert_eq!(dir.read("game/dxgi.dll"), "ReShade v2");
+    assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), [""; 0]);
+    assert_eq!(dir.read("game/dxgi.dll"), ANOTHER);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_link_to_another_reshade_comes_back_as_a_link() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("cfg/mod.dll", ANOTHER);
+    let dll = dir.at("game/dxgi.dll");
+    std::os::unix::fs::symlink("../cfg/mod.dll", &dll).unwrap();
+    replace(&dir, &mut manifest).unwrap();
+    assert_eq!(dir.read("cfg/mod.dll"), ANOTHER);
+    assert!(!dll.is_symlink());
+    disable(&mut manifest, &json!(70)).unwrap();
+    assert_eq!(
+        std::fs::read_link(&dll).unwrap(),
+        Path::new("../cfg/mod.dll")
+    );
+}
+
+#[test]
+fn another_reshade_comes_back_after_the_last_entry_of_its_folder() {
+    for (first, last) in [(70, 71), (71, 70)] {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        let shortcut = dir.game(71, "game");
+        dir.enable_as(&mut manifest, &shortcut, |s| s.engine_ini = None)
+            .unwrap();
+        // replaced in one of them, with a newer build than the other one knows
+        dir.write("game/dxgi.dll", ANOTHER);
+        dir.write("src/dxgi.dll", "ReShade v2");
+        replace(&dir, &mut manifest).unwrap();
+        assert_eq!(disable(&mut manifest, &json!(first)).unwrap(), [""; 0]);
+        assert_eq!(dir.read("game/dxgi.dll"), "ReShade v2", "{first} off");
+        assert_eq!(disable(&mut manifest, &json!(last)).unwrap(), [""; 0]);
+        assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{last} off");
+        assert!(!dir.at(ANOTHER_BACKUP).exists());
+    }
+}
+
+/// A shortcut to the same executable, set up too.
+fn shortcut(dir: &Dir, manifest: &mut Manifest, replace: bool) -> Result<(), Error> {
+    dir.enable_as(manifest, &dir.game(71, "game"), |s| {
+        s.engine_ini = None;
+        s.replace = replace;
+    })
+}
+
+#[test]
+fn another_reshade_replaced_in_both_entries_comes_back() {
+    for (first, last) in [(70, 71), (71, 70)] {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.write("game/dxgi.dll", ANOTHER);
+        replace(&dir, &mut manifest).unwrap();
+        shortcut(&dir, &mut manifest, false).unwrap();
+        dir.write("game/dxgi.dll", ANOTHER); // put in again by its tool
+        dir.write("src/dxgi.dll", "ReShade v2");
+        assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())).left.len(), 2);
+        shortcut(&dir, &mut manifest, true).unwrap();
+        for appid in [first, last] {
+            assert_eq!(disable(&mut manifest, &json!(appid)).unwrap(), [""; 0]);
+        }
+        assert_eq!(dir.read("game/dxgi.dll"), ANOTHER);
+        assert!(!dir.at(ANOTHER_BACKUP).exists());
+    }
+}
+
+#[test]
+fn our_older_build_is_ours_for_the_folders_other_entry_too() {
+    for (first, last) in [(70, 71), (71, 70)] {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.write("src/dxgi.dll", ANOTHER);
+        dir.enable(&mut manifest).unwrap();
+        std::fs::rename(dir.at("game"), dir.at("out")).unwrap(); // its SD card is out during a switch
+        dir.write("src/dxgi.dll", "ReShade v2");
+        assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())).updated, 0);
+        std::fs::rename(dir.at("out"), dir.at("game")).unwrap();
+        let there = of_folder(&manifest, &dir.text("game"));
+        assert!(others(&dir.text("game"), None, &there, &dir.at("src/dxgi.dll")).is_empty());
+        shortcut(&dir, &mut manifest, false).unwrap();
+        assert_eq!(dir.read("game/dxgi.dll"), "ReShade v2");
+        for appid in [first, last] {
+            assert_eq!(disable(&mut manifest, &json!(appid)).unwrap(), [""; 0]);
+        }
+        assert!(!dir.at("game/dxgi.dll").exists());
+    }
+}
+
+#[test]
+fn a_switch_updates_a_folder_replaced_from_its_other_entry() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    shortcut(&dir, &mut manifest, false).unwrap();
+    dir.write("game/dxgi.dll", ANOTHER);
+    dir.write("src/dxgi.dll", "ReShade v2");
+    shortcut(&dir, &mut manifest, true).unwrap();
+    dir.write("src/dxgi.dll", "ReShade v3");
+    assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())).left, [""; 0]);
+    assert_eq!(dir.read("game/dxgi.dll"), "ReShade v3");
+}
+
+#[test]
+fn a_switch_reaches_a_folder_whose_first_entry_only_uses_the_file() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    shortcut(&dir, &mut manifest, false).unwrap();
+    let owner = manifest.entries.shift_remove("70").unwrap();
+    manifest.entries.insert("70".into(), owner);
+    dir.write("src/dxgi.dll", "ReShade v2");
+    assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())).left, [""; 0]);
+    assert_eq!(dir.read("game/dxgi.dll"), "ReShade v2");
+}
+
+#[test]
+fn a_refused_replacement_forgets_nothing() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("src/dxgi.dll", ANOTHER);
+    dir.write("game/dxgi.dll", ANOTHER);
+    dir.enable(&mut manifest).unwrap();
+    dir.write("src/dxgi.dll", "ReShade v2");
+    dir.write(ANOTHER_BACKUP, "older");
+    let e = replace(&dir, &mut manifest).unwrap_err();
+    assert!(e.message().contains("Move or delete one of them"), "{e}");
+    assert_eq!(disable(&mut manifest, &json!(70)).unwrap(), ["dxgi.dll"]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_link_set_aside_comes_back_also_when_its_file_is_gone() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("cfg/mod.dll", ANOTHER);
+    let dll = dir.at("game/dxgi.dll");
+    std::os::unix::fs::symlink("../cfg/mod.dll", &dll).unwrap();
+    replace(&dir, &mut manifest).unwrap();
+    dir.remove("cfg/mod.dll");
+    disable(&mut manifest, &json!(70)).unwrap();
+    assert!(dll.is_symlink() && !dir.at(ANOTHER_BACKUP).is_symlink());
+}
+
+#[test]
+fn a_program_of_the_other_bitness_takes_no_file_of_the_first() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("src/d3dcompiler_47.dll", "vs_5_1, 64-bit");
+    dir.enable(&mut manifest).unwrap();
+    dir.write("src/dxgi.dll", ANOTHER); // the 32-bit build
+    dir.write("src/d3dcompiler_47.dll", "vs_5_1, 32-bit");
+    let before = dir.files("game");
+    for replace in [false, true] {
+        let e = dir
+            .enable_as(&mut manifest, &dir.game(71, "game"), |s| {
+                (s.bits, s.replace, s.engine_ini) = (32, replace, None);
+            })
+            .unwrap_err();
+        assert!(e.message().contains("another bitness"), "{e}");
+        let target = dir.text("game");
+        let build = dir.at("src/dxgi.dll");
+        assert!(check_dll(&manifest, 71, &target, "dxgi", 32, &build, replace).is_err());
+        assert!(check_dll(&manifest, 71, &target, "dxgi", 64, &build, replace).is_ok());
+    }
+    assert_eq!(dir.files("game"), before);
+    assert_eq!(dir.read("game/dxgi.dll"), "ReShade v1");
+    // the game itself may change to it: its own file goes first, unless a shortcut keeps it in use
+    let (target, build) = (dir.text("game"), dir.at("src/dxgi.dll"));
+    assert!(check_dll(&manifest, 70, &target, "dxgi", 32, &build, false).is_ok());
+    let mut shared = dir.manifest();
+    let mut other = shared.entries["70"].clone();
+    other["files"].as_object_mut().unwrap().remove("dxgi.dll");
+    other["theirs"] = json!(["dxgi.dll"]);
+    shared.entries.insert("71".into(), other);
+    assert!(check_dll(&shared, 70, &target, "dxgi", 32, &build, false).is_err());
+    // under another API: the compiler that is there stays
+    dir.enable_as(&mut manifest, &dir.game(71, "game"), |s| {
+        (s.bits, s.api, s.engine_ini) = (32, "d3d9", None);
+        s.sources = vec![
+            ("d3d9.dll".into(), dir.text("src/dxgi.dll")),
+            (COMPILER.into(), dir.text("src/d3dcompiler_47.dll")),
+        ];
+    })
+    .unwrap();
+    assert_eq!(dir.read("game/d3dcompiler_47.dll"), "vs_5_1, 64-bit");
+}
+
+/// Cut at every step in a folder with two entries: the other one still on has its DLL, or theirs, which its page shows.
+#[test]
+#[cfg(unix)]
+fn a_replacing_cut_in_one_entry_leaves_the_other_one_a_dll() {
+    let ready = || {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        shortcut(&dir, &mut manifest, false).unwrap();
+        dir.write("game/dxgi.dll", ANOTHER);
+        dir
+    };
+    let dir = ready();
+    let mut manifest = dir.manifest();
+    fault::record();
+    replace(&dir, &mut manifest).unwrap();
+    let steps = fault::steps().len();
+    fault::clear();
+    for step in 0..steps {
+        for kill in [true, false] {
+            let at = format!("step {step}, kill {kill}");
+            let dir = ready();
+            let mut manifest = dir.manifest();
+            match kill {
+                true => fault::kill_at_step(step),
+                false => fault::fail_at_step(step, fault::ENOSPC),
+            }
+            let _ = replace(&dir, &mut manifest);
+            fault::clear();
+            let mut next = dir.manifest();
+            finish(&mut next);
+            assert!(next.entries.contains_key("71"), "{at}");
+            let dll = dir.read("game/dxgi.dll");
+            assert_eq!(dll == "ReShade v1", dir.at(ANOTHER_BACKUP).exists(), "{at}");
+            for appid in [70, 71] {
+                disable(&mut next, &json!(appid)).unwrap();
+            }
+            assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+            assert!(!dir.at(ANOTHER_BACKUP).exists(), "{at}");
+        }
+    }
+}
+
+/// Killed or out of space at every step: the next start finds ours in place with theirs set aside, or theirs back.
+#[test]
+#[cfg(unix)]
+fn a_replacing_cut_at_any_step_loses_no_file() {
+    for was_on in [false, true] {
+        let ready = || {
+            let dir = Dir::new();
+            if was_on {
+                dir.enable(&mut dir.manifest()).unwrap();
+            }
+            dir.write("game/dxgi.dll", ANOTHER);
+            dir
+        };
+        let dir = ready();
+        let mut manifest = dir.manifest();
+        fault::record();
+        replace(&dir, &mut manifest).unwrap();
+        let steps = fault::steps().len();
+        fault::clear();
+        assert!(steps > 5, "{steps}");
+        for step in 0..steps {
+            for kill in [true, false] {
+                let at = format!("on {was_on}, step {step}, kill {kill}");
+                let dir = ready();
+                let mut manifest = dir.manifest();
+                match kill {
+                    true => fault::kill_at_step(step),
+                    false => fault::fail_at_step(step, fault::ENOSPC),
+                }
+                let _ = replace(&dir, &mut manifest);
+                fault::clear();
+                let mut next = dir.manifest();
+                assert_eq!(next.problem, "", "{at}");
+                finish(&mut next);
+                let dll = dir.read("game/dxgi.dll");
+                match dir.at(ANOTHER_BACKUP).exists() {
+                    true => {
+                        assert_eq!(dll, "ReShade v1", "{at}");
+                        assert_eq!(dir.read(ANOTHER_BACKUP), ANOTHER, "{at}");
+                        assert!(next.entries.contains_key("70"), "{at}");
+                    }
+                    false => assert_eq!(dll, ANOTHER, "{at}"),
+                }
+                disable(&mut next, &json!(70)).unwrap();
+                assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+                assert!(!dir.at(ANOTHER_BACKUP).exists(), "{at}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reshade_is_known_by_its_own_text() {
+    let dir = Dir::new();
+    let version = |data: &str| {
+        dir.write("game/x.dll", data);
+        reshade_version(&dir.at("game/x.dll"))
+    };
+    assert_eq!(version(ANOTHER).as_deref(), Some("5.9.2"));
+    assert_eq!(
+        version("crosire's ReShade version '%s'").as_deref(),
+        Some("")
+    );
+    assert_eq!(version("an add-on for ReShade 6.9.0"), None);
+    assert_eq!(reshade_version(&dir.at("game/none.dll")), None);
+}
+
+#[test]
+fn other_reshades_in_a_folder_are_found() {
+    let dir = Dir::new();
+    let build = dir.at("src/dxgi.dll");
+    let folder = dir.text("game");
+    assert!(others(&folder, None, &[], &build).is_empty());
+    dir.write("game/d3d9.dll", ANOTHER);
+    dir.write("game/d3d11.dll", "a mod");
+    let d3d9 = json!({"api": "d3d9", "reshade": true, "version": "5.9.2"});
+    assert_eq!(others(&folder, None, &[], &build), [d3d9]);
+    // the build in use is used as it is
+    assert!(others(&folder, None, &[], &dir.at("game/d3d9.dll")).is_empty());
+    // a game set up: its own DLL only, whatever took its place
+    let mut entry = object_of(json!({"api": "d3d11", "files": {"d3d11.dll": "sum"}}));
+    let other = json!({"api": "d3d11", "reshade": false, "version": ""});
+    assert_eq!(
+        others(&folder, Some(&entry), &[entry.clone()], &build),
+        [other]
+    );
+    entry["files"]["d3d11.dll"] = json!(dk::fs::sha256(b"a mod"));
+    assert!(others(&folder, Some(&entry), &[entry.clone()], &build).is_empty());
+}
+
+fn object_of(value: Value) -> Map<String, Value> {
+    value.as_object().unwrap().clone()
 }
 
 #[test]
@@ -895,6 +1333,7 @@ fn on_a_card() -> (dk::steam::fake::FakeSteam, PathBuf, Manifest) {
         hdr: false,
         settings: None,
         engine_ini: None,
+        replace: false,
         choices: Map::new(),
     };
     enable(&mut manifest, &setup).unwrap();

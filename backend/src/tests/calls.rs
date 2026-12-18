@@ -46,12 +46,24 @@ impl Rig {
     }
 
     fn enable(&self, exe: &str, api: &str, autohdr: bool, renodx: &str) -> Value {
+        self.enable_over(exe, api, autohdr, renodx, false)
+    }
+
+    fn enable_over(
+        &self,
+        exe: &str,
+        api: &str,
+        autohdr: bool,
+        renodx: &str,
+        replace: bool,
+    ) -> Value {
         self.run(self.reshade.enable_game(
             &json!(10),
             &json!(exe),
             &json!(api),
             &json!(autohdr),
             &json!(renodx),
+            replace,
         ))
     }
 
@@ -131,6 +143,108 @@ fn a_game_is_turned_on_and_off() {
     after.retain(|(n, _)| n != "ReShade.ini"); // the user's settings stay
     assert_eq!(after, before);
     assert_eq!(rig.reshade.state().unwrap()["enabled"], json!([]));
+}
+
+#[test]
+fn another_reshade_is_shown_and_replaced_only_when_asked() {
+    let rig = Rig::new("another");
+    let dll = rig.game.join("dxgi.dll");
+    let theirs = "MZ crosire's ReShade version '5.9.2.1758' (64-bit) loaded";
+    assert!(rig.page().get("others").is_none());
+    std::fs::write(&dll, theirs).unwrap();
+    std::fs::write(rig.game.join("two.exe"), pe(64, &["d3d11.dll"])).unwrap();
+    let before = rig.files();
+    let found = json!([{"api": "dxgi", "reshade": true, "version": "5.9.2"}]);
+    assert_eq!(rig.page()["others"], found);
+    let answer = rig.enable("game.exe", "dxgi", false, "");
+    refused(&answer, "a ReShade that DeckyReshade did not put there");
+    assert_eq!(rig.files(), before);
+    let answer = rig.enable_over("game.exe", "dxgi", false, "", true);
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(std::fs::read(&dll).unwrap(), b"dll");
+    assert!(rig.page().get("others").is_none());
+    // another choice turns the game off and on again: not asked twice
+    let answer = rig.enable("two.exe", "dxgi", false, "");
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(std::fs::read(&dll).unwrap(), b"dll");
+    assert_eq!(rig.disable()["kept"], json!([]));
+    let mut after = rig.files();
+    after.retain(|(n, _)| n != "ReShade.ini");
+    assert_eq!(after, before);
+
+    // a game set up whose file is replaced by something else, ReShade or not
+    std::fs::remove_file(&dll).unwrap();
+    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+    std::fs::write(&dll, "a mod").unwrap();
+    let found = json!([{"api": "dxgi", "reshade": false, "version": ""}]);
+    assert_eq!(rig.page()["others"], found);
+}
+
+#[test]
+fn a_change_that_another_reshade_stops_leaves_the_game_on() {
+    let rig = Rig::new("stopped");
+    let dll = rig.game.join("dxgi.dll");
+    std::fs::create_dir_all(rig.game.join("sub")).unwrap();
+    for exe in ["two.exe", "sub/three.exe"] {
+        std::fs::write(rig.game.join(exe), pe(64, &["d3d11.dll"])).unwrap();
+    }
+    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+    std::fs::write(&dll, "crosire's ReShade version '5.9.2.1758'").unwrap();
+    let entries = rig.reshade.manifest.borrow().entries.clone();
+    let answer = rig.enable("two.exe", "dxgi", false, "");
+    refused(&answer, "did not put there");
+    assert_eq!(rig.reshade.manifest.borrow().entries, entries);
+    assert_eq!(
+        rig.enable_over("two.exe", "dxgi", false, "", true)["ok"],
+        true
+    );
+    // asked for this folder's file, not for another folder's
+    let second = rig.game.join("sub/dxgi.dll");
+    std::fs::write(&second, "crosire's ReShade version '6.1.0.1'").unwrap();
+    let answer = rig.enable("sub/three.exe", "dxgi", false, "");
+    refused(&answer, "did not put there");
+    assert_eq!(rig.page()["exe"], "two.exe");
+    assert!(std::fs::read(&second).unwrap().starts_with(b"crosire"));
+}
+
+#[test]
+fn a_game_changes_between_its_64_bit_and_32_bit_program() {
+    let rig = Rig::new("bitness");
+    std::fs::write(rig.game.join("old.exe"), pe(32, &["d3d11.dll"])).unwrap();
+    for (bits, data) in [(32, "32-bit build"), (64, "64-bit build")] {
+        let root = rig.reshade.reshade_root();
+        std::fs::write(release::dll_path(&root, "6.5.1", true, bits), data).unwrap();
+    }
+    for (exe, data) in [
+        ("game.exe", "64-bit build"),
+        ("old.exe", "32-bit build"),
+        ("game.exe", "64-bit build"),
+    ] {
+        let answer = rig.enable(exe, "dxgi", false, "");
+        assert_eq!(answer["ok"], true, "{exe}: {answer}");
+        assert_eq!(
+            std::fs::read_to_string(rig.game.join("dxgi.dll")).unwrap(),
+            data
+        );
+    }
+}
+
+#[test]
+fn a_switch_names_the_games_it_did_not_reach() {
+    let note = |failed: &[&str], left: &[&str]| {
+        let done = install::Refreshed {
+            updated: 1,
+            failed: failed.iter().map(|&f| f.into()).collect(),
+            left: left.iter().map(|&l| l.into()).collect(),
+        };
+        switch_note("6.9.0", &done)
+    };
+    assert_eq!(note(&[], &[]), "");
+    let failed = note(&["A (disk full)"], &[]);
+    assert!(failed.ends_with("the old one: A (disk full). Turn ReShade off and on again there."));
+    let both = note(&["A (disk full)"], &["B", "C"]);
+    assert!(both.starts_with(&failed), "{both}");
+    assert!(both.contains("not the plugin's: B, C. "), "{both}");
 }
 
 #[test]

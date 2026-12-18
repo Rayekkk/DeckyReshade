@@ -125,10 +125,12 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
     const autohdrPossible = addon && DXGI_APIS.includes(effective);
     const renodxOn = !!info.renodx?.installed;
     const mod = info.renodx?.mod ?? null;
+    const other = info.others?.find(o => o.api === effective);
     const modFits = !!mod && mod.files.includes(String(info.bits));
 
     // Apply a change; when ReShade is already on, the game is set up again with the new choice.
-    const apply = async (on: boolean, change: { exe?: string; api?: string; autohdr?: boolean; renodx?: string } = {}) => {
+    const apply = async (on: boolean, change: { exe?: string; api?: string; autohdr?: boolean; renodx?: string;
+      replace?: boolean } = {}) => {
       const exe = change.exe ?? info.exe ?? "";
       const chosen = change.api ?? effective;
       const hdr = (change.autohdr ?? !!info.autohdr) && addon && DXGI_APIS.includes(chosen);
@@ -136,7 +138,7 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
       const reno = addon ? change.renodx ?? info.renodx?.installed ?? "" : "";
       setBusy(true);
       fail("");
-      const why = await applyGame(game.appid, game.name, on, exe, chosen, hdr, reno);
+      const why = await applyGame(game.appid, game.name, on, exe, chosen, hdr, reno, change.replace);
       fail(why);
       // the line to paste changes only with the API: copied when it is new to this game
       if (!why && on && state.settings.use_launch_options && (!info.enabled || info.api !== chosen))
@@ -172,6 +174,19 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
             <ToggleField label="ReShade in this game" checked={!!info.enabled} disabled={busyHere || (!info.enabled && !supported)}
               description={<LastRun log={info.log} enabled={!!info.enabled} />} onChange={on => apply(on)} />,
           )}
+          {other?.reshade && row(
+            <ActionButton disabled={busyHere} onClick={() => apply(true, { replace: true })}
+              description={<span style={warnText}>
+                {`The game's folder has ReShade${other.version && ` ${other.version}`} that DeckyReshade did not put there`
+                  + `${info.enabled ? ", so it gets no updates" : ""}. That file is kept and comes back when you turn ReShade off here.`}
+              </span>}>
+              {`Replace with ReShade ${state.reshade.installed}`}
+            </ActionButton>,
+          )}
+          {other && !other.reshade && row(<div style={{ ...muted, ...warnText }}>
+            {`${other.api}.dll in the game's folder was replaced by a file that is not ReShade, and DeckyReshade leaves it alone. `
+              + "To get ReShade back, turn it off here, remove that file and turn it on again."}
+          </div>)}
           {info.anticheat && row(<div style={errorStyle}>{ANTICHEAT_WARNING}</div>)}
           {!info.enabled && row(<div style={muted}>Then restart the game and press Home to open ReShade.</div>)}
           {state.settings.use_launch_options && supported && row(

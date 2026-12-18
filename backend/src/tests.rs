@@ -107,6 +107,7 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
                 &json!("d3d11"),
                 &json!(true),
                 &json!(""),
+                false,
             ),
         )
         .unwrap();
