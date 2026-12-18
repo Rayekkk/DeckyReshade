@@ -50,6 +50,8 @@ Known differences from 1.1.0, not in the cases:
 
 - An executable whose path is not UTF-8 is not offered (JSON cannot carry its name); 1.1.0 offered it with
   `\udcXX` escapes and then failed to save the game when it was turned on.
+- A `"` or `\` in a Steam game's name, folder or library path is read as Steam escapes it (`\"`, `\\`); 1.1.0 left such
+  a game out or showed a damaged name.
 - An app manifest whose appid has non-ASCII digits is skipped (1.1.0 read them as digits).
 - A `shortcuts.vdf` nested more than 900 levels deep is skipped (1.1.0 failed the library scan with RecursionError);
   a shortcut entry that is not a map is skipped (1.1.0 failed the scan).

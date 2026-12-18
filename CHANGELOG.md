@@ -32,6 +32,7 @@ All notable changes to DeckyReshade, newest first.
   up with a mod that cannot load.
 - Switching the add-on build back while the first switch still runs no longer leaves the panel showing the other build
   than games use.
+- A Steam game with a quote or a backslash in its name is in the list, under its correct name.
 
 **Plugin**
 

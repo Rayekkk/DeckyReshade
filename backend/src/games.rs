@@ -66,7 +66,10 @@ const SCAN_LIMIT: u64 = 256 << 20;
 const CHUNK: u64 = 1 << 22;
 const MAX_FOLDER_DLLS: usize = 64;
 
-static KV: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]+)"\s+"([^"]*)""#).unwrap());
+static KV: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)"((?:[^"\\]|\\.)+)"\s+"((?:[^"\\]|\\.)*)""#).unwrap());
+/// Steam writes `"` as `\"` and `\` as `\\`.
+static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\\(["\\])"#).unwrap());
 /// Executables that are rarely the game: installers, redistributables, crash reporters, anti-cheat bootstrappers.
 static NOT_GAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -110,7 +113,7 @@ fn text(path: &Path) -> Option<String> {
 fn values(text: &str, key: &str) -> Vec<String> {
     KV.captures_iter(text)
         .filter(|c| c[1].to_lowercase() == key)
-        .map(|c| c[2].to_owned())
+        .map(|c| ESCAPED.replace_all(&c[2], "$1").into_owned())
         .collect()
 }
 
@@ -130,7 +133,6 @@ pub fn libraries(steam_root: &Path) -> Vec<String> {
         return roots;
     };
     for path in values(&text, "path") {
-        let path = path.replace("\\\\", "\\");
         let real = dk::fs::realpath(&abs(&path));
         if !roots.iter().any(|r| dk::fs::realpath(&abs(r)) == real) {
             roots.push(path);

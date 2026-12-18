@@ -283,6 +283,37 @@ fn the_real_executable_is_offered_first() {
     assert!(inspect(&game(None)).1);
 }
 
+#[test]
+fn a_quote_or_backslash_in_a_name_is_read_as_steam_wrote_it() {
+    let steam = Scratch::new("names");
+    std::fs::create_dir_all(steam.0.join("steamapps/common/Game")).unwrap();
+    for (id, written) in [
+        (1, r#"\"Glow Ball\" - The billiard puzzle game"#),
+        (2, r#"\"A\""#),
+        (3, r"A\\B"),
+        (4, r"Ends\\"),
+        (5, r"\\new"),
+    ] {
+        let text = format!(
+            "\"AppState\"\n{{\n\t\"appid\"\t\t\"{id}\"\n\t\"name\"\t\t\"{written}\"\n\t\"installdir\"\t\t\"Game\"\n}}\n"
+        );
+        steam.file(&format!("steamapps/appmanifest_{id}.acf"), text);
+    }
+    let mut seen: Vec<_> = scan(&steam.0)
+        .into_iter()
+        .map(|g| (g.appid, g.name))
+        .collect();
+    seen.sort();
+    let want = [
+        (1, r#""Glow Ball" - The billiard puzzle game"#),
+        (2, r#""A""#),
+        (3, r"A\B"),
+        (4, r"Ends\"),
+        (5, r"\new"),
+    ];
+    assert_eq!(seen, want.map(|(id, name)| (id, name.to_owned())));
+}
+
 // ---- generated files ----
 
 use crate::tests::{Scratch, cases};
@@ -292,7 +323,14 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::{Index, select};
 
-const FOLDERS: [&str; 4] = ["Game", "Zażółć gęślą", "a b.c", "日本"];
+// Windows has no quote in a file name
+const QUOTED: &str = if cfg!(unix) { "Say \"Hi\"" } else { "Say Hi" };
+const CARD: &str = if cfg!(unix) {
+    "karta \"ż\"\\"
+} else {
+    "karta ż"
+};
+const FOLDERS: [&str; 5] = ["Game", "Zażółć gęślą", "a b.c", "日本", QUOTED];
 
 fn kv(value: &str) -> Kv {
     Kv::Text(value.into())
@@ -337,14 +375,13 @@ fn entry() -> impl Strategy<Value = Entry> {
 proptest! {
     #![proptest_config(cases(64))]
 
-    /// The names have no quote and no backslash: Steam escapes them, and `values` does not read escapes.
     #[test]
     fn every_good_manifest_is_listed_whatever_the_others_hold(
-        apps in vec((manifest(), r#"[^"\\\r\n\t]{0,16}"#, any::<bool>(), any::<Option<Index>>()), 0..6),
+        apps in vec((manifest(), r#"([^\r\n\t]|["\\]){0,16}"#, any::<bool>(), any::<Option<Index>>()), 0..6),
         garbage in vec(any::<u8>(), 0..60),
     ) {
         let steam = Scratch::new("manifests");
-        let card = steam.0.join("karta ż");
+        let card = steam.0.join(CARD);
         let library = |path: &Path| Kv::Map(vec![("path".into(), kv(&s(path)))]);
         let folders = Kv::Map(vec![("0".into(), library(&steam.0)), ("1".into(), library(&card))]);
         steam.file(
