@@ -206,9 +206,13 @@ pub async fn latest_version(cancel: &Cancel) -> Result<String, Error> {
     let page = dk::net::get(HOME_URL, None, &options)
         .await
         .map_err(|e| error(format!("Could not check for a new ReShade: {e}.")))?;
-    let page = String::from_utf8_lossy(&page);
+    newest_linked(&String::from_utf8_lossy(&page))
+}
+
+/// The newest version the homepage links.
+fn newest_linked(page: &str) -> Result<String, Error> {
     let mut best: Option<&str> = None;
-    for found in LINK.captures_iter(&page) {
+    for found in LINK.captures_iter(page) {
         let v = found.get(1).map_or("", |m| m.as_str());
         if best.is_none_or(|b| tuple(v) > tuple(b)) {
             best = Some(v);

@@ -450,12 +450,12 @@ fn quote(text: &str) -> String {
         .collect()
 }
 
-/// (address, size, SHA-256) of a release asset as GitHub describes it.
+/// (address, size, SHA-256) of a release asset, asked from GitHub.
 async fn asset(
     found: &(String, String, String, String),
     cancel: &Cancel,
 ) -> Result<(String, u64, String), Error> {
-    let (author, repo, tag, name) = found;
+    let (author, repo, tag, _) = found;
     let api = format!(
         "https://api.github.com/repos/{author}/{repo}/releases/tags/{}",
         quote(tag)
@@ -480,7 +480,16 @@ async fn asset(
             )));
         }
     };
-    let release = dk::json::parse(&data, Some(&dk::json::require_object))
+    described(&data, found)
+}
+
+/// (address, size, SHA-256) of a release asset as GitHub describes it.
+fn described(
+    data: &[u8],
+    found: &(String, String, String, String),
+) -> Result<(String, u64, String), Error> {
+    let (author, repo, tag, name) = found;
+    let release = dk::json::parse(data, Some(&dk::json::require_object))
         .map_err(|_| error("GitHub returned an unreadable RenoDX release."))?;
     let url = format!("https://github.com/{author}/{repo}/releases/download/{tag}/{name}");
     let assets: Vec<&Map<String, Value>> = match release.get("assets") {
@@ -528,6 +537,12 @@ fn not_vouched(name: &str, author: &str) -> Error {
     ))
 }
 
+/// Whether the file is the add-on with this SHA-256 and bitness.
+fn is_current(path: &Path, sha256: &str, bits: u32) -> bool {
+    dk::fs::sha256_file(path).is_ok_and(|s| s == sha256)
+        && pe_info(path).map(|i| i.bits) == Some(bits)
+}
+
 /// Fetch a mod's add-on for one bitness into folder, from its author's GitHub release and checked against the SHA-256
 /// GitHub reports for it; returns its path.
 pub async fn download(
@@ -567,12 +582,9 @@ pub async fn download(
     // already the newest snapshot (an engine-wide mod is shared by many games): no second download; hashed off the
     // thread that answers the panel
     let (cached, want) = (path.clone(), sha256.clone());
-    let current = tokio::task::spawn_blocking(move || {
-        dk::fs::sha256_file(&cached).is_ok_and(|s| s == want)
-            && pe_info(&cached).map(|i| i.bits) == Some(bits)
-    })
-    .await
-    .map_err(|e| Error::new("PanicException", e.to_string()))?;
+    let current = tokio::task::spawn_blocking(move || is_current(&cached, &want, bits))
+        .await
+        .map_err(|e| Error::new("PanicException", e.to_string()))?;
     if current {
         return Ok(path);
     }

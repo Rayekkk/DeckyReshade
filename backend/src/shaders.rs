@@ -452,6 +452,51 @@ fn unpack_within(
     Ok(out)
 }
 
+/// Unpack a downloaded package and move its files into root/Shaders and root/Textures; files only its previous version
+/// had are deleted.
+fn put_in_place(
+    root: &Path,
+    part: &Path,
+    archive: &Path,
+    package: &Value,
+    id: &str,
+    name: &str,
+) -> Result<(), Error> {
+    let files = unpack(archive, &part.join("files"), package, name)?;
+    if !files.iter().any(|f| f.to_lowercase().ends_with(".fx")) {
+        return Err(error(format!("{name} contains no effect files.")));
+    }
+    let mut index = load_index(root);
+    let new: BTreeSet<&String> = files.iter().collect();
+    let stale: BTreeSet<String> = listed(&index, id)
+        .into_iter()
+        .filter(|f| !new.contains(f))
+        .collect();
+    // recorded before the files move in: an interrupted install leaves nothing removing the package would miss
+    let mut all: Vec<String> = new
+        .iter()
+        .map(|f| (*f).clone())
+        .chain(stale.iter().cloned())
+        .collect();
+    all.sort();
+    all.dedup();
+    index.insert(id.to_owned(), json!(all));
+    save_index(root, &index)?;
+    for rel in &files {
+        let dst = under(root, rel);
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(under(&part.join("files"), rel), &dst)?;
+    }
+    let mut sorted = files.clone();
+    sorted.sort();
+    index.insert(id.to_owned(), json!(sorted));
+    drop_files(root, &stale, &index);
+    save_index(root, &index)?;
+    Ok(())
+}
+
 /// Download one package and put its files into root/Shaders and root/Textures. The archive is checked
 /// and unpacked to a temp folder first, so a failed download changes nothing.
 pub async fn install(root: &Path, package: &Value, cancel: &Cancel) -> Result<(), Error> {
@@ -474,49 +519,9 @@ pub async fn install(root: &Path, package: &Value, cancel: &Cancel) -> Result<()
         dk::net::download(&url, &archive, None, &options, None)
             .await
             .map_err(|e| error(format!("{name} could not be downloaded: {e}.")))?;
-        let (archive_, files_, package_, name_) = (
-            archive.clone(),
-            part.join("files"),
-            package.clone(),
-            name.clone(),
-        );
+        let (archive_, package_, name_) = (archive.clone(), package.clone(), name.clone());
         let (root, part, id) = (root.to_owned(), part.clone(), id.clone());
-        dk::blocking(move || {
-            let files = unpack(&archive_, &files_, &package_, &name_)?;
-            if !files.iter().any(|f| f.to_lowercase().ends_with(".fx")) {
-                return Err(error(format!("{name_} contains no effect files.")));
-            }
-            let mut index = load_index(&root);
-            let new: BTreeSet<&String> = files.iter().collect();
-            let stale: BTreeSet<String> = listed(&index, &id)
-                .into_iter()
-                .filter(|f| !new.contains(f))
-                .collect();
-            // recorded before the files move in: an interrupted install leaves nothing removing the package would miss
-            let mut all: Vec<String> = new
-                .iter()
-                .map(|f| (*f).clone())
-                .chain(stale.iter().cloned())
-                .collect();
-            all.sort();
-            all.dedup();
-            index.insert(id.clone(), json!(all));
-            save_index(&root, &index)?;
-            for rel in &files {
-                let dst = under(&root, rel);
-                if let Some(parent) = dst.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::rename(under(&part.join("files"), rel), &dst)?;
-            }
-            let mut sorted = files.clone();
-            sorted.sort();
-            index.insert(id, json!(sorted));
-            drop_files(&root, &stale, &index);
-            save_index(&root, &index)?;
-            Ok(())
-        })
-        .await
+        dk::blocking(move || put_in_place(&root, &part, &archive_, &package_, &id, &name_)).await
     }
     .await;
     let _ = std::fs::remove_dir_all(&part);
