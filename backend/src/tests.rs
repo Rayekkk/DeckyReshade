@@ -146,6 +146,20 @@ fn the_build_is_not_switched_back_while_it_is_being_switched() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What the call answers when the plugin is already stopping: no request is sent.
+pub(crate) fn stopped<T>(
+    call: impl AsyncFnOnce(&Cancel) -> Result<T, dk::Error>,
+) -> Result<T, String> {
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let answer = rt.block_on(call(&cancel));
+    answer.map_err(|e| e.message().to_owned())
+}
+
 /// How the generated tests run: no regression files in the repository, fewer cases where each one writes files.
 pub(crate) fn cases(cases: u32) -> ProptestConfig {
     ProptestConfig {

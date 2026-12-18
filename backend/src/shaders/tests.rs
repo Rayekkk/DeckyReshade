@@ -144,15 +144,82 @@ fn a_failed_package_download_changes_nothing() {
         .build()
         .unwrap();
     let e = rt.block_on(install(&root, &package, &cancel)).unwrap_err();
-    assert!(e.message().starts_with("A could not be downloaded"), "{e}");
+    assert_eq!(e.message(), "A could not be downloaded: cancelled.");
     assert!(!root.join(".a.part").exists());
     assert_eq!(Value::Object(load_index(&root)), index);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn the_package_list_is_not_asked_for_while_the_plugin_stops() {
+    assert_eq!(
+        stopped(fetch_list).unwrap_err(),
+        "Could not load the shader package list: cancelled."
+    );
+}
+
+#[test]
+fn empty_brackets_are_no_section() {
+    assert!(Ini::parse("[]\na=1\n").is_none());
+    assert!(Ini::parse("[s]\na=1\n[]\nb=2\n").is_none());
+    let ini = Ini::parse("[s]\n[]=1\n").unwrap();
+    assert_eq!(ini.sections.len(), 1);
+    assert_eq!(ini.get(&ini.sections[0].1, "[]"), "1");
+}
+
+#[test]
+fn an_updated_package_replaces_only_its_own_files() {
+    use std::io::Write as _;
+    let dir = Scratch::new("update-pkg");
+    let (root, part) = (dir.0.join("root"), dir.0.join("part"));
+    std::fs::create_dir(&root).unwrap();
+    let put = |id: &str, files: &[(&str, &str)]| {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        for (name, data) in files {
+            let options = zip::write::SimpleFileOptions::default();
+            w.start_file(format!("repo-main/Shaders/{name}"), options)
+                .unwrap();
+            w.write_all(data.as_bytes()).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&part);
+        let archive = dir.file("part/package.zip", w.finish().unwrap().into_inner());
+        put_in_place(&root, &part, &archive, &json!({}), id, "Pkg")
+    };
+    let state = || {
+        let files = ["kept.fx", "old.fx", "both.fxh", "new.fx", "other.fx"];
+        let read = |n| std::fs::read_to_string(root.join("Shaders").join(n)).unwrap_or_default();
+        (files.map(read), Value::Object(load_index(&root)))
+    };
+    put("a", &[("kept.fx", "1"), ("old.fx", "1"), ("both.fxh", "1")]).unwrap();
+    put("b", &[("both.fxh", "b"), ("other.fx", "b")]).unwrap();
+    let b = json!(["Shaders/both.fxh", "Shaders/other.fx"]);
+    let before = state();
+    assert_eq!(
+        before,
+        (
+            ["1", "1", "b", "", "b"].map(str::to_owned),
+            json!({"a": ["Shaders/both.fxh", "Shaders/kept.fx", "Shaders/old.fx"], "b": b})
+        )
+    );
+
+    let e = put("a", &[("kept.fxh", "2"), ("both.fxh", "2")]).unwrap_err();
+    assert_eq!(e.message(), "Pkg contains no effect files.");
+    assert_eq!(state(), before);
+    assert!(!root.join("Shaders/kept.fxh").exists());
+
+    put("a", &[("new.fx", "2"), ("kept.fx", "2")]).unwrap();
+    assert_eq!(
+        state(),
+        (
+            ["2", "", "b", "2", "b"].map(str::to_owned),
+            json!({"a": ["Shaders/kept.fx", "Shaders/new.fx"], "b": b})
+        )
+    );
+}
+
 // ---- generated files ----
 
-use crate::tests::{Scratch, any_json, cases};
+use crate::tests::{Scratch, any_json, cases, stopped};
 use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::*;

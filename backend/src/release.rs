@@ -501,9 +501,103 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn version_parts_are_whole_numbers_as_in_python() {
+        let read = |text: &str| version_tuple(&json!(text)).ok();
+        assert_eq!(read("-6.+8.1_000. 7 "), Some(vec![-6, 8, 1000, 7]));
+        for bad in ["", "-", "+", "_1", "1_", "1__0", "--1", "6..0"] {
+            assert_eq!(read(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_newest_linked_version_wins_in_any_order() {
+        let link = |v: &str| format!("<a href=\"/downloads/ReShade_Setup_{v}.exe\">x</a>");
+        for versions in [
+            ["6.9.0", "6.10.0_Addon", "5.99.99"],
+            ["6.10.0", "5.99.99", "6.9.0_Addon"],
+            ["5.99.99", "6.9.0", "6.10.0"],
+        ] {
+            let page = versions.map(link).concat();
+            assert_eq!(newest_linked(&page).unwrap(), "6.10.0", "{versions:?}");
+        }
+        for page in ["", "ReShade 6.10.0", "/downloads/ReShade_Setup_6.10.exe"] {
+            let e = newest_linked(page).unwrap_err();
+            assert!(e.message().contains("no longer shows"), "{page}: {e}");
+        }
+    }
+
+    #[test]
+    fn each_build_has_its_own_dlls_and_sums() {
+        let root = Path::new("r");
+        let dll = |addon, bits| dll_path(root, "6.8.0", addon, bits);
+        assert_eq!(dll(false, 64), root.join("6.8.0").join("ReShade64.dll"));
+        assert_eq!(
+            dll(true, 32),
+            root.join("6.8.0-addon").join("ReShade32.dll")
+        );
+        // the start of each installer's sum
+        for (version, addon, sum) in [
+            ("6.8.0", false, "207aea16"),
+            ("6.8.0", true, "afe4c8f1"),
+            ("6.5.1", false, "c384e894"),
+            ("6.5.1", true, "3be16418"),
+        ] {
+            let found = pinned_setup(version, addon).unwrap();
+            assert!(found.starts_with(sum), "{version} {addon}: {found}");
+        }
+        assert_eq!(pinned_setup("6.8.1", false), None);
+    }
+
+    #[test]
+    fn only_a_file_with_the_pinned_sum_is_kept() {
+        let dir = Scratch::new("pinned");
+        let path = dir.file("x.dll", "abc");
+        let files = [Pinned {
+            bits: 64,
+            name: "x.dll",
+            size: 3,
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        }];
+        // a download is refused, so only a file that needs none is accepted
+        let fetched = || {
+            stopped(async |cancel| {
+                let (base, hosts) = ("https://reshade.me/", RESHADE_HOSTS);
+                fetch_pinned(&files, base, |_| path.clone(), "It", hosts, cancel).await
+            })
+        };
+        let refused = Err("It could not be downloaded: cancelled.".to_owned());
+        assert_eq!(fetched(), Ok(()));
+        for other in ["abd", "abcd"] {
+            std::fs::write(&path, other).unwrap();
+            assert_eq!(fetched(), refused, "{other}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(fetched(), refused);
+    }
+
+    #[test]
+    fn nothing_is_fetched_while_the_plugin_stops() {
+        let dir = Scratch::new("stopped");
+        let root = &dir.0;
+        assert_eq!(
+            stopped(latest_version).unwrap_err(),
+            "Could not check for a new ReShade: cancelled."
+        );
+        assert_eq!(
+            stopped(async |c| fetch(root, "6.8.0", true, c).await).unwrap_err(),
+            "ReShade 6.8.0 could not be downloaded: cancelled."
+        );
+        assert_eq!(
+            stopped(async |c| fetch_compilers(root, c).await).unwrap_err(),
+            "The shader compiler could not be downloaded: cancelled."
+        );
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+    }
+
     use crate::games::pe_info;
     use crate::games::tests::pe;
-    use crate::tests::{Scratch, any_json, cases};
+    use crate::tests::{Scratch, any_json, cases, stopped};
     use proptest::collection::vec;
     use proptest::prelude::*;
     use proptest::sample::Index;

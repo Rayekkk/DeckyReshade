@@ -162,9 +162,115 @@ fn a_mod_without_a_file_to_check_is_not_installed() {
     assert!(!folder.exists());
 }
 
+#[test]
+fn only_a_file_github_vouches_for_is_accepted() {
+    let text = |s: &str| s.to_owned();
+    let found = (
+        text("MqHaji"),
+        text("renodx"),
+        text("snapshot"),
+        text("a.addon64"),
+    );
+    let address = "https://github.com/mqhaji/RenoDX/releases/download/snapshot/a.addon64";
+    let good = json!({"name": "a.addon64", "digest": format!("sha256:{}", "AB".repeat(32)),
+                      "size": 5, "state": "uploaded", "browser_download_url": address});
+    let with = |key: &str, value: Value| {
+        let mut asset = good.clone();
+        asset[key] = value;
+        asset
+    };
+    let read = |assets: Value| {
+        let answer = described(json!({"assets": assets}).to_string().as_bytes(), &found);
+        answer.map_err(|e| e.message().to_owned())
+    };
+    let accepted = |size: i64| Ok((text(address), size as u64, "ab".repeat(32)));
+
+    let other = with("name", json!("b.addon64"));
+    assert_eq!(read(json!([other, good])), accepted(5));
+    let largest = with("size", json!(MAX_ADDON));
+    assert_eq!(read(json!([largest])), accepted(MAX_ADDON));
+
+    let too_large = read(json!([with("size", json!(MAX_ADDON + 1))])).unwrap_err();
+    assert!(too_large.contains("more than the 256 MB"), "{too_large}");
+    for assets in [
+        json!([]),
+        json!([other]),
+        json!([good, good]),
+        json!([with("digest", Value::Null)]),
+        json!([with("digest", json!("ab".repeat(32)))]),
+        json!([with("digest", json!(format!("sha256:{}", "ab".repeat(31))))]),
+        json!([with("size", json!(0))]),
+        json!([with("size", json!(-5))]),
+        json!([with("size", json!(5.0))]),
+        json!([with("size", json!("5"))]),
+        json!([with("size", json!(true))]),
+        json!([with("state", json!("new"))]),
+        json!([with(
+            "browser_download_url",
+            json!(address.replace("a.addon", "b.addon"))
+        )]),
+    ] {
+        let e = read(assets.clone()).unwrap_err();
+        assert!(e.contains("with a SHA-256 from GitHub"), "{assets}: {e}");
+    }
+    for answer in ["", "[]"] {
+        let e = described(answer.as_bytes(), &found).unwrap_err();
+        assert!(e.message().contains("unreadable"), "{e}");
+    }
+}
+
+#[test]
+fn a_kept_mod_needs_the_right_sum_and_bitness() {
+    let dir = Scratch::new("kept-mod");
+    let path = dir.file("a.addon64", crate::games::tests::pe(64, &[]));
+    let sum = dk::fs::sha256_file(&path).unwrap();
+    assert!(is_current(&path, &sum, 64));
+    assert!(!is_current(&path, &sum, 32));
+    assert!(!is_current(&path, &"0".repeat(64), 64));
+    assert!(!is_current(&dir.0.join("none"), &sum, 64));
+}
+
+#[test]
+fn a_release_tag_is_quoted_for_the_address() {
+    assert_eq!(quote("Az09_.-~"), "Az09_.-~");
+    assert_eq!(quote("v1 +/?#é"), "v1%20%2B%2F%3F%23%C3%A9");
+}
+
+#[test]
+fn engine_ini_has_every_value_unless_the_note_names_some() {
+    let all = json!({
+        "SystemSettings": {
+            "r.AllowHDR": "1",
+            "r.HDR.EnableHDROutput": "1",
+            "r.HDR.Display.OutputDevice": "3",
+            "r.HDR.Display.ColorGamut": "2",
+            "r.HDR.UI.CompositeMode": "1",
+        },
+        "/Script/Engine.RendererSettings": {"r.LUT.UpdateEveryFrame": "1"},
+    });
+    assert_eq!(Value::Object(engine_ini("Engine.ini")), all);
+    assert_eq!(
+        Value::Object(engine_ini("Only add r.LUT.UpdateEveryFrame=1")),
+        json!({"/Script/Engine.RendererSettings": {"r.LUT.UpdateEveryFrame": "1"}})
+    );
+}
+
+#[test]
+fn nothing_is_asked_while_the_plugin_stops() {
+    assert_eq!(
+        stopped(fetch_list).unwrap_err(),
+        "Could not load the RenoDX mod list: cancelled."
+    );
+    let found = source("https://mqhaji.github.io/renodx/a.addon64").unwrap();
+    assert_eq!(
+        stopped(async |c| asset(&found, c).await).unwrap_err(),
+        "GitHub could not describe the RenoDX release of mqhaji: cancelled."
+    );
+}
+
 // ---- generated lists ----
 
-use crate::tests::{any_json, cases};
+use crate::tests::{Scratch, any_json, cases, stopped};
 use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::*;
