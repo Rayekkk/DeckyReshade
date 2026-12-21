@@ -21,10 +21,10 @@ macro_rules! error { ($($t:tt)*) => { $crate::diag::log(dk::plugin::Level::Error
 mod diag;
 mod games;
 mod install;
-mod py;
 mod release;
 mod renodx;
 mod shaders;
+mod values;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -169,7 +169,9 @@ fn read_json(path: &Path) -> Map<String, Value> {
 
 /// Whether version a is newer than version b (False when either is missing).
 fn newer(a: &Value, b: &Value) -> Result<bool, Error> {
-    Ok(py::truthy(a) && py::truthy(b) && release::version_tuple(a)? > release::version_tuple(b)?)
+    Ok(values::truthy(a)
+        && values::truthy(b)
+        && release::version_tuple(a)? > release::version_tuple(b)?)
 }
 
 fn load_settings(path: &Path) -> Map<String, Value> {
@@ -369,9 +371,9 @@ impl Reshade {
             "DeckyReshade {} on {}: settings={} reshade={} addon={} games set up={}",
             self.version,
             diag::os_release(Path::new("/etc/os-release")),
-            py::str_of(&Value::Object(self.settings.borrow().clone())),
-            py::str_of(release.get("version").unwrap_or(&Value::Null)),
-            py::str_of(release.get("addon").unwrap_or(&Value::Null)),
+            values::str_of(&Value::Object(self.settings.borrow().clone())),
+            values::str_of(release.get("version").unwrap_or(&Value::Null)),
+            values::str_of(release.get("addon").unwrap_or(&Value::Null)),
             manifest.entries.len()
         );
         Ok(())
@@ -380,14 +382,17 @@ impl Reshade {
     // ---- state ---------------------------------------------------------------------------------------------------
 
     fn addon_installed(&self) -> bool {
-        self.release.borrow().get("addon").is_some_and(py::truthy)
+        self.release
+            .borrow()
+            .get("addon")
+            .is_some_and(values::truthy)
     }
 
     /// The ReShade version games use, when its files are all there.
     fn installed(&self) -> Option<String> {
         let release = self.release.borrow();
         let version = release.get("version").and_then(Value::as_str)?;
-        let addon = release.get("addon").is_some_and(py::truthy);
+        let addon = release.get("addon").is_some_and(values::truthy);
         let folder = self.reshade_root().join(release::variant(version, addon));
         release::is_complete(&folder).then(|| version.to_owned())
     }
@@ -421,7 +426,7 @@ impl Reshade {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
-                (version, release.get("addon").is_some_and(py::truthy))
+                (version, release.get("addon").is_some_and(values::truthy))
             },
         )
     }
@@ -450,7 +455,7 @@ impl Reshade {
             .get("mods")
             .and_then(Value::as_array)?
             .iter()
-            .find(|m| py::eq(m.get("name").unwrap_or(&Value::Null), name))
+            .find(|m| values::eq(m.get("name").unwrap_or(&Value::Null), name))
             .cloned()
     }
 
@@ -488,7 +493,7 @@ impl Reshade {
                 let appid: Value = serde_json::from_str(a).unwrap_or(json!(a));
                 let field = |k: &str| e.get(k).cloned().unwrap_or(Value::Null);
                 let view = json!({"appid": appid, "name": field("name"), "api": field("api"), "exe": field("exe"),
-                                  "bits": field("bits"), "autohdr": e.get("autohdr").is_some_and(py::truthy),
+                                  "bits": field("bits"), "autohdr": e.get("autohdr").is_some_and(values::truthy),
                                   "renodx": e.get("renodx").cloned().unwrap_or(json!(""))});
                 (name.to_lowercase(), view)
             })
@@ -540,7 +545,7 @@ impl Reshade {
             )?;
             *self.settings.borrow_mut() = settings;
         }
-        info!("settings: {}", py::str_of(&Value::Object(changes)));
+        info!("settings: {}", values::str_of(&Value::Object(changes)));
         Ok(())
     }
 
@@ -581,7 +586,7 @@ impl Reshade {
         let job_running = !self.job.borrow().0.is_empty();
         if key == "addon"
             && self.installed().is_some()
-            && (!py::eq(&json!(value), &addon) || job_running)
+            && (!values::eq(&json!(value), &addon) || job_running)
         {
             let version = self.release.borrow()["version"]
                 .as_str()
@@ -687,7 +692,7 @@ impl Reshade {
             Ok(mods) => {
                 let installable = mods
                     .iter()
-                    .filter(|m| m.get("files").is_some_and(py::truthy))
+                    .filter(|m| m.get("files").is_some_and(values::truthy))
                     .count();
                 info!(
                     "RenoDX list: {} mods, {installable} installable",
@@ -728,7 +733,7 @@ impl Reshade {
             .and_then(Value::as_array)
             .map_or(&[][..], |m| m.as_slice())
             .iter()
-            .filter(|m| m.get("files").is_some_and(py::truthy))
+            .filter(|m| m.get("files").is_some_and(values::truthy))
             .map(|m| {
                 let name = m.get("name").cloned().unwrap_or(Value::Null);
                 let key = name.as_str().unwrap_or("").to_lowercase();
@@ -786,7 +791,9 @@ impl Reshade {
                 self.apply_version().await?;
                 if shaders::installed(&self.shaders_root()).is_empty() {
                     for package in self.ensure_packages().await? {
-                        if py::truthy(&package["default"]) || py::truthy(&package["required"]) {
+                        if values::truthy(&package["default"])
+                            || values::truthy(&package["required"])
+                        {
                             shaders::install(&self.shaders_root(), &package, &self.cancel).await?;
                         }
                     }
@@ -831,14 +838,14 @@ impl Reshade {
                     let bits = e.get("bits").cloned().unwrap_or(Value::Null);
                     let file = e
                         .get("renodx_file")
-                        .filter(|f| py::truthy(f))
+                        .filter(|f| values::truthy(f))
                         .and_then(Value::as_str);
                     sources(
                         &root,
                         &renodx_root,
                         api,
                         &bits,
-                        e.get("autohdr").is_some_and(py::truthy),
+                        e.get("autohdr").is_some_and(values::truthy),
                         file,
                         (owned.clone(), addon),
                     )
@@ -900,7 +907,7 @@ impl Reshade {
 
     async fn apply_version(&self) -> Result<(), Error> {
         let version = self.target_version().await?;
-        let addon = py::truthy(&self.setting("addon"));
+        let addon = values::truthy(&self.setting("addon"));
         self.switch_build(&version, addon).await
     }
 
@@ -942,7 +949,11 @@ impl Reshade {
         if let Some(installed) = self.installed()
             && release::version_tuple(&json!(known))? > release::version_tuple(&json!(installed))?
         {
-            let addon = self.release.borrow().get("addon").is_some_and(py::truthy);
+            let addon = self
+                .release
+                .borrow()
+                .get("addon")
+                .is_some_and(values::truthy);
             self.switch_build(known, addon).await?;
         }
         Ok(())
@@ -954,7 +965,7 @@ impl Reshade {
             .filter(|v| release::versions().contains(v))
             .unwrap_or("latest");
         let changes = pairs([
-            ("addon", json!(py::truthy(addon))),
+            ("addon", json!(values::truthy(addon))),
             ("version", json!(chosen)),
         ]);
         if let Err(e) = self.save_settings(changes).await {
@@ -965,11 +976,11 @@ impl Reshade {
         }
         info!(
             "setup: addon={} version={} autohdr={}",
-            py::str_of(addon),
-            py::str_of(&self.setting("version")),
-            py::str_of(autohdr)
+            values::str_of(addon),
+            values::str_of(&self.setting("version")),
+            values::str_of(autohdr)
         );
-        let with_hdr = py::truthy(autohdr) && py::truthy(addon);
+        let with_hdr = values::truthy(autohdr) && values::truthy(addon);
         self.job("Downloading ReShade…", false, Work::Setup(with_hdr))
             .await
     }
@@ -980,7 +991,7 @@ impl Reshade {
             .borrow()
             .iter()
             .flatten()
-            .find(|p| py::eq(&p["id"], pid))
+            .find(|p| values::eq(&p["id"], pid))
             .cloned();
         let Some(package) = package else {
             return Ok(fail(
@@ -988,8 +999,8 @@ impl Reshade {
                 Some(self.state()?),
             ));
         };
-        let name = py::str_of(&package["name"]);
-        if py::truthy(on) {
+        let name = values::str_of(&package["name"]);
+        if values::truthy(on) {
             return self
                 .job(
                     &format!("Downloading {name}…"),
@@ -1037,7 +1048,7 @@ impl Reshade {
     // ---- games ---------------------------------------------------------------------------------------------------
 
     fn game(&self, appid: &Value) -> Option<Game> {
-        let key = py::key(appid).ok().flatten()?; // `==`, not a dict lookup: a list matches nothing
+        let key = values::key(appid).ok().flatten()?; // `==`, not a dict lookup: a list matches nothing
         self.games
             .borrow()
             .iter()
@@ -1058,7 +1069,7 @@ impl Reshade {
                 .map_err(|e| Error::new("PanicException", e.to_string()))?;
         let key = game.appid.to_string();
         let entry = self.manifest.borrow().entry(&key).cloned();
-        let wanted = match py::truthy(exe) {
+        let wanted = match values::truthy(exe) {
             true => exe.clone(),
             false => entry
                 .as_ref()
@@ -1068,7 +1079,7 @@ impl Reshade {
         };
         let mut chosen = candidates
             .iter()
-            .find(|c| py::eq(&c["exe"], &wanted))
+            .find(|c| values::eq(&c["exe"], &wanted))
             .cloned();
         if chosen.is_none()
             && let Some(entry) = &entry
@@ -1098,7 +1109,7 @@ impl Reshade {
             Some(e) => e.get("renodx").cloned().unwrap_or(json!("")),
             None => json!(""),
         };
-        let mod_ = match (py::truthy(&installed), py::truthy(renodx)) {
+        let mod_ = match (values::truthy(&installed), values::truthy(renodx)) {
             (true, _) => self.find_mod(&installed),
             (false, true) => self.find_mod(renodx),
             _ => auto.clone(),
@@ -1112,7 +1123,7 @@ impl Reshade {
                     .unwrap_or_default();
                 let mut names: Vec<&String> = files.keys().collect();
                 names.sort();
-                let host = renodx::host(files.get(&py::str_of(&chosen["bits"])));
+                let host = renodx::host(files.get(&values::str_of(&chosen["bits"])));
                 m.insert("files".into(), json!(names));
                 m.insert("host".into(), json!(host));
                 Value::Object(m)
@@ -1163,7 +1174,7 @@ impl Reshade {
                 json!(
                     entry
                         .as_ref()
-                        .is_some_and(|e| e.get("autohdr").is_some_and(py::truthy))
+                        .is_some_and(|e| e.get("autohdr").is_some_and(values::truthy))
                 ),
             ),
             (
@@ -1210,7 +1221,7 @@ impl Reshade {
         if self.installed().is_none() {
             return Ok(fail("Set up ReShade first.", None));
         }
-        let hdr = py::truthy(autohdr);
+        let hdr = values::truthy(autohdr);
         let addon = self.addon_installed();
         if hdr && !(addon && games::DXGI_APIS.contains(&api.as_str())) {
             return Ok(fail(
@@ -1218,11 +1229,11 @@ impl Reshade {
                 None,
             ));
         }
-        let mod_ = match py::truthy(renodx_name) {
+        let mod_ = match values::truthy(renodx_name) {
             true => self.find_mod(renodx_name),
             false => None,
         };
-        if py::truthy(renodx_name) && mod_.is_none() {
+        if values::truthy(renodx_name) && mod_.is_none() {
             return Ok(fail(
                 "That RenoDX mod is no longer in the list; refresh it in Settings.",
                 None,
@@ -1243,7 +1254,7 @@ impl Reshade {
                 "TypeError",
                 format!(
                     "expected str, bytes or os.PathLike object, not {}",
-                    py::type_name(exe)
+                    values::type_name(exe)
                 ),
             ));
         };
@@ -1265,7 +1276,7 @@ impl Reshade {
         let steam_root = self.paths.steam_root();
         let mut prefix = String::new();
         if install::WINE_APIS.contains(&api.as_str())
-            && !py::truthy(&self.setting("use_launch_options"))
+            && !values::truthy(&self.setting("use_launch_options"))
         {
             prefix = install::wine_prefix(&game, &steam_root);
             if prefix.is_empty() {
@@ -1280,7 +1291,7 @@ impl Reshade {
         let wanted_ini = mod_
             .as_ref()
             .and_then(|m| m.get("engine_ini"))
-            .filter(|v| py::truthy(v))
+            .filter(|v| values::truthy(v))
             .cloned();
         if let Some(values) = wanted_ini {
             // an Unreal Engine game whose RenoDX mod wants HDR on in its Engine.ini
@@ -1323,12 +1334,12 @@ impl Reshade {
             game.appid,
             game.name,
             info.bits,
-            py::str_of(autohdr),
-            py::repr(renodx_name),
-            dk::json::py_repr(&prefix),
+            values::str_of(autohdr),
+            values::repr(renodx_name),
+            values::quoted(&prefix),
             engine_ini
                 .as_ref()
-                .map_or("None".into(), |i| dk::json::py_repr(&i.path))
+                .map_or("None".into(), |i| values::quoted(&i.path))
         );
         let mut renodx_file: Option<String> = None;
         if let Some(m) = &mod_ {
@@ -1336,7 +1347,7 @@ impl Reshade {
             let link = m.get("files").and_then(|f| f.get(info.bits.to_string()));
             info!(
                 "RenoDX: downloading {}",
-                py::str_of(link.unwrap_or(&Value::Null))
+                values::str_of(link.unwrap_or(&Value::Null))
             );
             match renodx::download(m, info.bits, &self.renodx_root(), &self.cancel).await {
                 Ok(path) => {
@@ -1392,11 +1403,11 @@ impl Reshade {
             // a renamed RenoDX snapshot counts as a change too, or the old add-on would stay beside the new one
             if let Some(entry) = &before {
                 let get = |k: &str, default: Value| entry.get(k).cloned().unwrap_or(default);
-                let same = py::eq(&get("exe", Value::Null), &json!(exe))
-                    && py::eq(&get("api", Value::Null), &json!(api))
-                    && entry.get("autohdr").is_some_and(py::truthy) == hdr
-                    && py::eq(&get("renodx", json!("")), renodx_name)
-                    && py::eq(&get("renodx_file", Value::Null), &choices["renodx_file"]);
+                let same = values::eq(&get("exe", Value::Null), &json!(exe))
+                    && values::eq(&get("api", Value::Null), &json!(api))
+                    && entry.get("autohdr").is_some_and(values::truthy) == hdr
+                    && values::eq(&get("renodx", json!("")), renodx_name)
+                    && values::eq(&get("renodx_file", Value::Null), &choices["renodx_file"]);
                 if !same {
                     again = Some(release::dll_path(
                         &self.reshade_root(),
@@ -1410,7 +1421,7 @@ impl Reshade {
             let settings = mod_
                 .as_ref()
                 .and_then(|m| m.get("settings"))
-                .filter(|s| py::truthy(s))
+                .filter(|s| values::truthy(s))
                 .and_then(Value::as_object)
                 .cloned();
             let (game_, exe_, api_, shaders_dir) = (
@@ -1458,7 +1469,7 @@ impl Reshade {
         info!(
             "enable {} done, wine setting: {}",
             game.appid,
-            py::str_of(&wine)
+            values::str_of(&wine)
         );
         Ok(ok(None))
     }
@@ -1476,15 +1487,15 @@ impl Reshade {
                 Ok(kept) => kept,
                 Err(e) => {
                     // the game stays set up
-                    log_failure(&format!("disable {} failed", py::str_of(appid)), &e);
+                    log_failure(&format!("disable {} failed", values::str_of(appid)), &e);
                     return Ok(fail(message(&e), None));
                 }
             }
         };
         info!(
             "disable {}: kept={}",
-            py::str_of(appid),
-            py::str_of(&json!(kept))
+            values::str_of(appid),
+            values::str_of(&json!(kept))
         );
         Ok(with(ok(None), &pairs([("kept", json!(kept))])))
     }
@@ -1493,7 +1504,7 @@ impl Reshade {
         let key = self.manifest.borrow().key(appid)?;
         if let Some(key) = &key {
             self.sessions.borrow_mut().insert(key.clone(), now());
-            info!("session started: {}", py::str_of(appid));
+            info!("session started: {}", values::str_of(appid));
         }
         Ok(with(ok(None), &pairs([("managed", json!(key.is_some()))])))
     }
@@ -1502,7 +1513,7 @@ impl Reshade {
     /// without it is often a launcher closed early; twice in a row is worth a warning.
     async fn session_ended(&self, appid: &Value) -> Result<Value, Error> {
         let key = self.manifest.borrow().key(appid)?;
-        let started = py::key(appid)?.and_then(|k| self.sessions.borrow_mut().remove(&k));
+        let started = values::key(appid)?.and_then(|k| self.sessions.borrow_mut().remove(&k));
         let entry = key
             .as_ref()
             .and_then(|k| self.manifest.borrow().entry(k).cloned());
@@ -1522,16 +1533,16 @@ impl Reshade {
         .map_err(|e| Error::new("PanicException", e.to_string()))?;
         info!(
             "session ended: {} loaded={} log errors={}",
-            py::str_of(appid),
+            values::str_of(appid),
             if loaded { "True" } else { "False" },
-            py::str_of(&summary["errors"])
+            values::str_of(&summary["errors"])
         );
         // AutoHDR that left the game in SDR is said once per game, not after every session
         let hdr_state = summary["autohdr"].as_str().unwrap_or("");
         let hdr_failed = loaded
-            && entry.get("autohdr").is_some_and(py::truthy)
+            && entry.get("autohdr").is_some_and(values::truthy)
             && matches!(hdr_state, "off" | "no_hdr")
-            && !entry.get("autohdr_warned").is_some_and(py::truthy);
+            && !entry.get("autohdr_warned").is_some_and(values::truthy);
         let missed = {
             let _lock = self.lock.lock().await;
             let mut manifest = self.manifest.borrow_mut();
@@ -1550,13 +1561,13 @@ impl Reshade {
                 if !(e.is_os() || e.name() == "InstallError") {
                     return Err(e);
                 }
-                warn!("session ended: {}: not saved: {e}", py::str_of(appid));
+                warn!("session ended: {}: not saved: {e}", values::str_of(appid));
             }
             missed
         };
-        let name = py::str_of(&entry["name"]);
+        let name = values::str_of(&entry["name"]);
         if hdr_failed {
-            warn!("AutoHDR in {}: {hdr_state}", py::str_of(appid));
+            warn!("AutoHDR in {}: {hdr_state}", values::str_of(appid));
             let warning = match hdr_state {
                 "no_hdr" => {
                     format!("{name} ran without HDR: turn on HDR in Steam's display settings.")
@@ -1583,11 +1594,11 @@ impl Reshade {
         }
         warn!(
             "ReShade did not load in {} twice: {} {}",
-            py::str_of(appid),
-            py::str_of(&entry["exe"]),
-            py::str_of(&entry["api"])
+            values::str_of(appid),
+            values::str_of(&entry["exe"]),
+            values::str_of(&entry["api"])
         );
-        let how = match py::truthy(&self.setting("use_launch_options")) {
+        let how = match values::truthy(&self.setting("use_launch_options")) {
             true => "or check that its launch options still have the line DeckyReshade gives",
             false => {
                 "or turn on \"Use launch options\" in Settings and paste the line it gives into the game's launch \
@@ -1624,14 +1635,14 @@ impl Reshade {
                 .unwrap_or("")
                 .to_owned();
         } else if let Some(game) = self.game(appid)
-            && py::truthy(exe)
+            && values::truthy(exe)
         {
             let Value::String(exe) = exe else {
                 return Err(Error::new(
                     "TypeError",
                     format!(
                         "expected str, bytes or os.PathLike object, not {}",
-                        py::type_name(exe)
+                        values::type_name(exe)
                     ),
                 ));
             };
@@ -1667,16 +1678,16 @@ impl Reshade {
                 ("System", diag::os_release(Path::new("/etc/os-release"))),
                 (
                     "Settings",
-                    py::str_of(&Value::Object(self.settings.borrow().clone())),
+                    values::str_of(&Value::Object(self.settings.borrow().clone())),
                 ),
                 (
                     "ReShade",
                     format!(
                         "{} addon={} latest={} check_error={}",
                         self.installed().unwrap_or_else(|| "None".into()),
-                        py::str_of(&get("addon")),
-                        py::str_of(&get("latest")),
-                        py::repr(&release.get("check_error").cloned().unwrap_or(json!("")))
+                        values::str_of(&get("addon")),
+                        values::str_of(&get("latest")),
+                        values::repr(&release.get("check_error").cloned().unwrap_or(json!("")))
                     ),
                 ),
                 (
@@ -1732,7 +1743,7 @@ impl Reshade {
                     ("log", diag::reshade_log(&target)),
                 ];
                 let tail = diag::tail(&Path::new(&target).join(install::LOG), 80);
-                games.push((py::str_of(&e["name"]), details, tail));
+                games.push((values::str_of(&e["name"]), details, tail));
             }
             let (stamp, now) = local_stamps();
             let text = diag::report(
@@ -1848,7 +1859,7 @@ fn sources(
         .map(|b| b as u32)
         .filter(|b| matches!(b, 32 | 64))
     else {
-        return Err(Error::new("KeyError", py::str_of(bits)));
+        return Err(Error::new("KeyError", values::str_of(bits)));
     };
     let s = |p: PathBuf| p.to_string_lossy().into_owned();
     let mut out = vec![
@@ -1894,8 +1905,8 @@ fn plus_one(missed: Option<&Value>) -> Result<Value, Error> {
                 "TypeError",
                 format!(
                     "can only concatenate {} (not \"int\") to {}",
-                    py::type_name(other),
-                    py::type_name(other)
+                    values::type_name(other),
+                    values::type_name(other)
                 ),
             ));
         }
@@ -1976,8 +1987,12 @@ fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
             move |[q]| {
                 let s = s.clone();
                 async move {
-                    s.job("Checking for a new ReShade…", py::truthy(&q), Work::Update)
-                        .await
+                    s.job(
+                        "Checking for a new ReShade…",
+                        values::truthy(&q),
+                        Work::Update,
+                    )
+                    .await
                 }
             }
         })
@@ -2100,7 +2115,7 @@ fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
             let s = r();
             move |[v]| {
                 let s = s.clone();
-                async move { Ok(s.updates.download(&py::str_of(&v)).await) }
+                async move { Ok(s.updates.download(&values::str_of(&v)).await) }
             }
         })
         .on_main({
@@ -2126,7 +2141,7 @@ fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
                     .unwrap_or(0.0);
                 let format = main.renodx.borrow().get("format").cloned();
                 if now() - fetched_at > CHECK_EVERY
-                    || format.is_none_or(|f| !py::eq(&f, &json!(RENODX_FORMAT)))
+                    || format.is_none_or(|f| !values::eq(&f, &json!(RENODX_FORMAT)))
                 {
                     let s = main.clone();
                     spawn(&main, async move {

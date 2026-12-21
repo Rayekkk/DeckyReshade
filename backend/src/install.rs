@@ -32,7 +32,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::games::{APIS, Game};
-use crate::py;
+use crate::values;
 
 pub const COMPILER: &str = "d3dcompiler_47.dll";
 pub const INI: &str = "ReShade.ini";
@@ -62,7 +62,7 @@ pub fn error(message: impl Into<String>) -> Error {
 }
 
 fn key_error(key: &str) -> Error {
-    Error::new("KeyError", dk::json::py_repr(key))
+    Error::new("KeyError", values::quoted(key))
 }
 
 fn s(path: &Path) -> String {
@@ -134,7 +134,7 @@ fn check_manifest(data: &Value) -> Result<(), String> {
         if !good {
             return Err(format!(
                 "entry {} is not a game set up by this plugin",
-                dk::json::py_repr(appid)
+                values::quoted(appid)
             ));
         }
     }
@@ -218,7 +218,7 @@ impl Manifest {
 
     /// `entries.get(appid)` for a value the panel sent: its key (`TypeError` for a list or dict).
     pub fn key(&self, appid: &Value) -> Result<Option<String>, Error> {
-        Ok(py::key(appid)?.filter(|k| self.entries.contains_key(k)))
+        Ok(values::key(appid)?.filter(|k| self.entries.contains_key(k)))
     }
 
     pub fn entry(&self, key: &str) -> Option<&Map<String, Value>> {
@@ -583,15 +583,15 @@ fn ini_text(shaders_dir: &str) -> String {
 /// An existing ReShade.ini with our shader folders added to its search paths (the user's paths stay).
 fn with_shader_paths(text: &str, shaders_dir: &str) -> String {
     let ours = search_paths(shaders_dir);
-    let mut lines = py::lines(text.as_bytes());
-    let general = |l: &String| py::strip(l).to_uppercase() == "[GENERAL]";
+    let mut lines = values::lines(text.as_bytes());
+    let general = |l: &String| values::strip(l).to_uppercase() == "[GENERAL]";
     if !lines.iter().any(general) {
         // before the keys are read: those above every section are in it from now on
         lines.splice(0..0, ["[GENERAL]".to_owned(), String::new()]);
     }
     let (mut section, mut seen) = (String::new(), vec![]);
     for line in lines.iter_mut() {
-        let stripped = py::strip(line);
+        let stripped = values::strip(line);
         if stripped.starts_with('[') {
             section = stripped.to_uppercase();
             continue;
@@ -625,21 +625,21 @@ fn with_shader_paths(text: &str, shaders_dir: &str) -> String {
 /// An INI text with values ({section: {key: value}}) set: an existing key gets the value, a missing one goes at the
 /// top of its section, a missing section at the end; everything else stays. Sections and keys match without case.
 fn with_values(text: &str, values: &Map<String, Value>) -> String {
-    let mut lines = py::lines(text.as_bytes());
+    let mut lines = values::lines(text.as_bytes());
     for (section, keys) in values {
         let wanted = format!("[{section}]").to_lowercase();
         let pairs: Vec<(String, String)> = match keys {
             Value::Object(keys) => keys
                 .iter()
-                .map(|(k, v)| (k.clone(), py::str_of(v)))
+                .map(|(k, v)| (k.clone(), values::str_of(v)))
                 .collect(),
             _ => vec![], // shortcut: a list saved by Python always has a map here
         };
         let Some(start) = lines
             .iter()
-            .position(|l| py::strip(l).to_lowercase() == wanted)
+            .position(|l| values::strip(l).to_lowercase() == wanted)
         else {
-            while lines.last().is_some_and(|l| py::strip(l).is_empty()) {
+            while lines.last().is_some_and(|l| values::strip(l).is_empty()) {
                 lines.pop();
             }
             if !lines.is_empty() {
@@ -651,12 +651,12 @@ fn with_values(text: &str, values: &Map<String, Value>) -> String {
         };
         for (key, value) in pairs {
             let end = (start + 1..lines.len())
-                .find(|i| py::strip(&lines[*i]).starts_with('['))
+                .find(|i| values::strip(&lines[*i]).starts_with('['))
                 .unwrap_or(lines.len());
             let at = (start + 1..end).find(|i| {
-                let stripped = py::strip(&lines[*i]);
+                let stripped = values::strip(&lines[*i]);
                 let name = stripped.split_once('=').map_or(stripped, |(k, _)| k);
-                py::strip(name).to_lowercase() == key.to_lowercase()
+                values::strip(name).to_lowercase() == key.to_lowercase()
             });
             match at {
                 None => lines.insert(start + 1, format!("{key}={value}")),
@@ -968,7 +968,7 @@ pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
     let key = setup.game.appid.to_string();
     let on = |m: &Manifest| {
         m.entry(&key)
-            .is_some_and(|e| e.get("enabled_at").is_some_and(py::truthy))
+            .is_some_and(|e| e.get("enabled_at").is_some_and(values::truthy))
     };
     let was_on = on(manifest);
     let result = turn_on(manifest, setup);
@@ -1101,7 +1101,7 @@ fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
         shared.entry.insert("theirs".into(), json!(theirs));
     }
     shared.sync();
-    if !setup.prefix.is_empty() && !shared.entry.get("wine").is_some_and(py::truthy) {
+    if !setup.prefix.is_empty() && !shared.entry.get("wine").is_some_and(values::truthy) {
         if prefix_in_use(setup.prefix) {
             return Err(error(CLOSE_FIRST));
         }
@@ -1192,7 +1192,7 @@ fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
     })();
     copied.map_err(|e| wrap("could not write to the game folder", e))?;
     if let Some(engine_ini) = &setup.engine_ini
-        && !shared.entry.get("engine_ini").is_some_and(py::truthy)
+        && !shared.entry.get("engine_ini").is_some_and(values::truthy)
     {
         shared.store();
         set_engine_ini(&mut shared, &engine_ini.path, &engine_ini.values)
@@ -1265,7 +1265,11 @@ fn set_engine_ini(
 
 /// Put the game's Engine.ini back as it was, while it is still what we wrote.
 fn undo_engine_ini(entry: &mut Map<String, Value>, kept: &mut Vec<String>) -> Result<(), Error> {
-    let Some(ini) = entry.get("engine_ini").filter(|i| py::truthy(i)).cloned() else {
+    let Some(ini) = entry
+        .get("engine_ini")
+        .filter(|i| values::truthy(i))
+        .cloned()
+    else {
         return Ok(());
     };
     let path = ini["path"].as_str().unwrap_or("").to_owned();
@@ -1282,7 +1286,7 @@ fn undo_engine_ini(entry: &mut Map<String, Value>, kept: &mut Vec<String>) -> Re
     let original = dk::fs::sha256_file(Path::new(&backup)).ok();
     let untouched = match &original {
         Some(original) => current.as_ref() == Some(original),
-        None => py::truthy(&field("existed")?),
+        None => values::truthy(&field("existed")?),
     };
     if current.is_some() && current != ours && untouched {
         // the write failed or was cut off before it
@@ -1291,14 +1295,14 @@ fn undo_engine_ini(entry: &mut Map<String, Value>, kept: &mut Vec<String>) -> Re
         }
     } else if current.is_some() && current != ours {
         kept.push(ENGINE_INI.into()); // changed since: the user's now (the original stays beside it)
-    } else if py::truthy(&field("existed")?) && Path::new(&backup).is_file() {
+    } else if values::truthy(&field("existed")?) && Path::new(&backup).is_file() {
         if current.is_some() {
             chmod(Path::new(&path), 0o644)?; // ours is read-only, which Windows will not replace
         }
         std::fs::rename(&backup, &path)?;
         let mode = field("mode")?.as_u64().map_or(0o644, |m| m as u32);
         chmod(Path::new(&path), mode)?;
-    } else if current.is_some() && !py::truthy(&field("existed")?) {
+    } else if current.is_some() && !values::truthy(&field("existed")?) {
         chmod(Path::new(&path), 0o644)?;
         std::fs::remove_file(&path)?;
     }
@@ -1333,12 +1337,13 @@ pub fn refresh(
                 done.updated += usize::from(changed);
                 if left {
                     warn!("refresh {key}: its ReShade DLL is not ours, left alone");
-                    done.left.push(entry.get("name").map_or(key, py::str_of));
+                    done.left
+                        .push(entry.get("name").map_or(key, values::str_of));
                 }
             }
             Err(e) => {
                 error!("refresh {key}: {e}");
-                let name = entry.get("name").map_or(key, py::str_of);
+                let name = entry.get("name").map_or(key, values::str_of);
                 done.failed.push(format!("{name} ({})", e.shown()));
             }
         }
@@ -1367,7 +1372,7 @@ fn refresh_game(
     let mut new = vec![];
     for (name, src) in sources {
         let recorded = entry.get("files").and_then(|f| f.get(name)).cloned();
-        let Some(recorded) = recorded.filter(py::truthy) else {
+        let Some(recorded) = recorded.filter(values::truthy) else {
             continue;
         };
         let data = std::fs::read(src)?;
@@ -1434,10 +1439,10 @@ pub fn finish(manifest: &mut Manifest) -> Vec<String> {
         if let Err(e) = dk::fs::sweep_temp(Path::new(target)) {
             warn!("leftover temp files in {target}: {e}");
         }
-        if !entry.get("enabled_at").is_some_and(py::truthy) {
+        if !entry.get("enabled_at").is_some_and(values::truthy) {
             let appid = serde_json::from_str(&key).unwrap_or(json!(key)); // a number, as the panel gives it
             match disable(manifest, &appid) {
-                Ok(_) => names.push(entry.get("name").map_or(key, py::str_of)),
+                Ok(_) => names.push(entry.get("name").map_or(key, values::str_of)),
                 Err(e) => warn!("{key} is still half turned on: {e}"),
             }
         }
@@ -1472,7 +1477,7 @@ fn turn_off(
         forget(manifest, &key)?; // uninstalled or deleted: nothing of ours is left there
         return Ok(vec![]);
     }
-    if let Some(wine) = entry.get("wine").filter(|w| py::truthy(w)).cloned() {
+    if let Some(wine) = entry.get("wine").filter(|w| values::truthy(w)).cloned() {
         // first: refused or failed, nothing else is changed either
         let field = |k: &str| wine.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
         if prefix_in_use(&field("prefix")) {
@@ -1596,7 +1601,7 @@ fn hand_over(
         if other.get("target_dir").and_then(Value::as_str) != Some(target_dir) {
             continue;
         }
-        let hdr = other.get("autohdr").is_some_and(py::truthy);
+        let hdr = other.get("autohdr").is_some_and(values::truthy);
         files.retain(|name, digest| {
             let found = other.get("theirs").and_then(Value::as_array);
             let found = found.is_some_and(|t| t.contains(&json!(name)));
@@ -1676,7 +1681,7 @@ fn gone(entry: &Map<String, Value>) -> bool {
 /// Drop a game whose folder is gone. Its Wine setting goes too when its prefix is still there and free.
 fn forget(manifest: &mut Manifest, key: &str) -> Result<(), Error> {
     let wine = manifest.entry(key).and_then(|e| e.get("wine")).cloned();
-    if let Some(wine) = wine.filter(py::truthy) {
+    if let Some(wine) = wine.filter(values::truthy) {
         let field = |k: &str| wine.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
         if !prefix_in_use(&field("prefix")) {
             let _ = remove_dll_override(&field("prefix"), &field("exe"), &field("dll"));
@@ -1704,7 +1709,7 @@ pub fn follow_moved(
         }
         let game = games.iter().find(|g| g.appid.to_string() == key);
         let exe = entry["exe"].as_str().unwrap_or("").to_owned();
-        let name = py::str_of(&entry["name"]);
+        let name = values::str_of(&entry["name"]);
         if let Some(game) = game
             && Path::new(&join(&game.install_dir, &exe)).is_file()
         {
@@ -1712,7 +1717,7 @@ pub fn follow_moved(
             entry.insert("target_dir".into(), json!(target));
             let wine_prefix_now = entry
                 .get("wine")
-                .filter(|w| py::truthy(w))
+                .filter(|w| values::truthy(w))
                 .and_then(|w| w.get("prefix"))
                 .and_then(Value::as_str)
                 .map(str::to_owned);
@@ -1730,7 +1735,7 @@ pub fn follow_moved(
             let marker = format!("compatdata/{key}/");
             let ini_path = entry
                 .get("engine_ini")
-                .filter(|i| py::truthy(i))
+                .filter(|i| values::truthy(i))
                 .and_then(|i| i.get("path"))
                 .and_then(Value::as_str)
                 .map(str::to_owned);

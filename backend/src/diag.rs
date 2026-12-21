@@ -17,7 +17,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::install::{LOG, mtime};
-use crate::py;
+use crate::values;
 
 const MAX_READ: u64 = 2 << 20;
 static VERSION: LazyLock<Regex> =
@@ -41,7 +41,7 @@ pub fn tail(path: &Path, lines: usize) -> String {
         return String::new();
     };
     let text = String::from_utf8_lossy(&data);
-    let all = py::splitlines(&text);
+    let all = values::splitlines(&text);
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
@@ -75,14 +75,14 @@ pub fn reshade_log(folder: &str) -> Value {
             last.drain(..=at);
         }
     }
-    let version = py::splitlines(&first)
+    let version = values::splitlines(&first)
         .iter()
         .find_map(|l| VERSION.captures(l).map(|m| m[1].to_owned()))
         .unwrap_or_default();
     let (mut errors, mut warnings, mut autohdr): (Vec<String>, u64, &str) = (vec![], 0, "");
     let text = String::from_utf8_lossy(&last);
-    for line in py::splitlines(&text) {
-        let parts: Vec<&str> = line.splitn(3, '|').map(py::strip).collect();
+    for line in values::splitlines(&text) {
+        let parts: Vec<&str> = line.splitn(3, '|').map(values::strip).collect();
         if parts.len() < 3 {
             continue;
         }
@@ -138,8 +138,8 @@ pub fn os_release(path: &Path) -> String {
         return "unknown".into();
     };
     let mut values = Map::new();
-    for line in py::lines(&data) {
-        if let Some((k, v)) = py::strip(&line).split_once('=') {
+    for line in values::lines(&data) {
+        if let Some((k, v)) = values::strip(&line).split_once('=') {
             values.insert(k.to_owned(), json!(v));
         }
     }
@@ -153,7 +153,7 @@ pub fn os_release(path: &Path) -> String {
                 .trim_matches('"')
         })
         .collect();
-    match py::strip(&parts.join(" ")) {
+    match values::strip(&parts.join(" ")) {
         "" => "unknown".into(),
         text => text.to_owned(),
     }
@@ -182,7 +182,7 @@ pub fn report(
         out.extend(
             details
                 .iter()
-                .map(|(k, v)| format!("{k}: {}", py::str_of(v))),
+                .map(|(k, v)| format!("{k}: {}", values::str_of(v))),
         );
         out.push("-- ReShade.log (end)".into());
         out.push(if log.is_empty() {

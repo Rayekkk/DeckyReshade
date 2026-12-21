@@ -27,7 +27,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::games::machine_bits;
-use crate::py;
+use crate::values;
 
 const HOME_URL: &str = "https://reshade.me/";
 /// version -> SHA-256 of `ReShade_Setup_<version>.exe` and of `ReShade_Setup_<version>_Addon.exe`
@@ -147,7 +147,7 @@ pub fn error(message: impl Into<String>) -> Error {
 
 /// `int(text)`: surrounding whitespace, a sign, single underscores between digits.
 fn py_int(text: &str) -> Option<i128> {
-    let text = py::strip(text);
+    let text = values::strip(text);
     let (negative, digits) = match text.as_bytes().first() {
         Some(b'-') => (true, &text[1..]),
         Some(b'+') => (false, &text[1..]),
@@ -176,7 +176,7 @@ pub fn version_tuple(version: &Value) -> Result<Vec<i128>, Error> {
             "AttributeError",
             format!(
                 "'{}' object has no attribute 'split'",
-                py::type_name(version)
+                values::type_name(version)
             ),
         ));
     };
@@ -188,7 +188,7 @@ pub fn version_tuple(version: &Value) -> Result<Vec<i128>, Error> {
                     "ValueError",
                     format!(
                         "invalid literal for int() with base 10: {}",
-                        dk::json::py_repr(part)
+                        values::quoted(part)
                     ),
                 )
             })

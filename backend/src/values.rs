@@ -2,11 +2,10 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! What Python 1.x did with the values the panel sent and the files it read, where an answer or a file shows the
-//! result: `str()`, `repr()`, `==`, truthiness, `str.strip()`/`splitlines()`, dict keys, text-mode lines.
+//! How DeckyReshade reads the values the panel sends and the files it reads: what counts as set, text, equality,
+//! whitespace, dict keys and text lines.
 
 use dk::Error;
-use dk::json::{float_repr, py_repr};
 use serde_json::Value;
 
 /// `str(value)` of a JSON value as Python holds it.
@@ -24,10 +23,10 @@ pub fn repr(value: &Value) -> String {
         Value::Bool(true) => "True".into(),
         Value::Bool(false) => "False".into(),
         Value::Number(n) => match n.as_f64() {
-            Some(f) if n.is_f64() => float_repr(f),
+            Some(f) if n.is_f64() => float_text(f),
             _ => n.to_string(),
         },
-        Value::String(s) => py_repr(s),
+        Value::String(s) => quoted(s),
         Value::Array(items) => {
             let items: Vec<String> = items.iter().map(repr).collect();
             format!("[{}]", items.join(", "))
@@ -35,7 +34,7 @@ pub fn repr(value: &Value) -> String {
         Value::Object(map) => {
             let items: Vec<String> = map
                 .iter()
-                .map(|(k, v)| format!("{}: {}", py_repr(k), repr(v)))
+                .map(|(k, v)| format!("{}: {}", quoted(k), repr(v)))
                 .collect();
             format!("{{{}}}", items.join(", "))
         }
@@ -163,6 +162,70 @@ pub fn splitlines(text: &str) -> Vec<&str> {
         lines.push(&text[start..]);
     }
     lines
+}
+
+/// A string inside a list or object: single quotes, or double ones for a string that holds a single quote only.
+pub fn quoted(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::from(quote);
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// A float as the plugin writes it: the shortest digits that read back the same.
+pub fn float_text(f: f64) -> String {
+    if f.is_nan() {
+        return "NaN".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "Infinity" } else { "-Infinity" }.into();
+    }
+    let sci = format!("{f:e}");
+    let (mantissa, exp) = sci.split_once('e').expect("{:e} has an exponent");
+    let exp: i32 = exp.parse().expect("an integer exponent");
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(m) => ("-", m),
+        None => ("", mantissa),
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    if !(-4..16).contains(&exp) {
+        let (first, rest) = digits.split_at(1);
+        let dot = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(".{rest}")
+        };
+        let esign = if exp < 0 { '-' } else { '+' };
+        return format!("{sign}{first}{dot}e{esign}{:02}", exp.abs());
+    }
+    if exp < 0 {
+        return format!("{sign}0.{}{digits}", "0".repeat((-exp - 1) as usize));
+    }
+    let point = exp as usize + 1;
+    if digits.len() <= point {
+        return format!("{sign}{digits}{}.0", "0".repeat(point - digits.len()));
+    }
+    format!("{sign}{}.{}", &digits[..point], &digits[point..])
 }
 
 #[cfg(test)]

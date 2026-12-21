@@ -28,7 +28,7 @@ use serde_json::{Map, Value, json};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::games::pe_info;
-use crate::py;
+use crate::values;
 
 const LIST_URL: &str = "https://raw.githubusercontent.com/wiki/clshortfuse/renodx/Mods.md";
 const MAX_LIST: usize = 4 << 20;
@@ -214,17 +214,17 @@ fn status(cell: &str) -> (&'static str, String) {
         return ("wip", note());
     }
     let plain = STATUS_MARKS.replace_all(&link_text(cell), "").into_owned();
-    ("other", py::strip(&plain).to_owned())
+    ("other", values::strip(&plain).to_owned())
 }
 
 /// The cells of a Markdown table's rows, without its header and alignment lines.
 fn rows(section: &str) -> Vec<Vec<String>> {
     let mut out = vec![];
-    for line in py::splitlines(section) {
-        let cells: Vec<String> = py::strip(line)
+    for line in values::splitlines(section) {
+        let cells: Vec<String> = values::strip(line)
             .trim_matches('|')
             .split('|')
-            .map(|c| py::strip(c).to_owned())
+            .map(|c| values::strip(c).to_owned())
             .collect();
         if line.starts_with('|')
             && !matches!(cells[0].as_str(), "Name" | "")
@@ -241,7 +241,7 @@ fn note(cell: &str) -> String {
     let text = HTML.replace_all(cell, " ");
     let text = link_text(&text);
     let text = TICKS.replace_all(&text, "");
-    py::strip(&SPACES.replace_all(&text, " ")).to_owned()
+    values::strip(&SPACES.replace_all(&text, " ")).to_owned()
 }
 
 /// {bits: url} of the trusted files linked in a text, later ones replacing earlier ones of the same bits.
@@ -265,9 +265,9 @@ fn engine_mods(text: &str) -> Vec<Value> {
     for section in ENGINE_HEAD.split(part).skip(1) {
         let before = section.split('[').next().unwrap_or("");
         // shortcut: a section starting with "[" raised IndexError in Python; the wiki never has one
-        let engine = py::splitlines(before)
+        let engine = values::splitlines(before)
             .first()
-            .map_or("", |l| py::strip(l))
+            .map_or("", |l| values::strip(l))
             .to_owned();
         let head = section.split("\n|").next().unwrap_or("");
         let files = files_in(head);
@@ -289,7 +289,7 @@ fn engine_mods(text: &str) -> Vec<Value> {
             .expect("added above")
             .1;
         for cells in rows(section) {
-            let name = py::strip(&link_text(&cells[0])).to_owned();
+            let name = values::strip(&link_text(&cells[0])).to_owned();
             let note = cells.get(2).map_or(String::new(), |c| note(c));
             let status = cells.get(1).map_or("other", |c| status(c).0);
             if name.is_empty() {
@@ -347,7 +347,7 @@ pub fn parse(text: &str) -> Result<Vec<Value>, Error> {
         if cells.len() < 4 {
             continue;
         }
-        let name = py::strip(&link_text(&cells[0])).to_owned();
+        let name = values::strip(&link_text(&cells[0])).to_owned();
         let files = files_in(&cells[2]);
         // badges are images inside links: [![Nexus Mods](badge)](page); a file from an unknown author is a link only
         let page = BADGE
@@ -434,7 +434,7 @@ pub fn find(name: &str, mods: &[Value], tables: &Index) -> Option<usize> {
     found
         .iter()
         .copied()
-        .find(|i| mods[*i].get("files").is_some_and(py::truthy))
+        .find(|i| mods[*i].get("files").is_some_and(values::truthy))
         .or_else(|| found.first().copied())
 }
 
@@ -502,7 +502,7 @@ fn described(
     };
     let empty = Map::new();
     let asset = if assets.len() == 1 { assets[0] } else { &empty };
-    let digest_text = asset.get("digest").map_or("None".into(), py::str_of);
+    let digest_text = asset.get("digest").map_or("None".into(), values::str_of);
     let digest = DIGEST.captures(&digest_text);
     // `type(size) is int`: a JSON integer, not a bool or a float
     let size = asset
@@ -519,7 +519,7 @@ fn described(
         )));
     }
     let address = asset.get("browser_download_url");
-    let address_text = address.map_or("None".into(), py::str_of);
+    let address_text = address.map_or("None".into(), values::str_of);
     let (Some(digest), Some(size)) = (digest, size.filter(|s| *s > 0)) else {
         return Err(not_vouched(name, author));
     };
@@ -551,13 +551,13 @@ pub async fn download(
     folder: &Path,
     cancel: &Cancel,
 ) -> Result<PathBuf, Error> {
-    let name = py::str_of(mod_.get("name").unwrap_or(&Value::Null));
+    let name = values::str_of(mod_.get("name").unwrap_or(&Value::Null));
     let files = mod_
         .get("files")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let url = files.get(&bits.to_string()).filter(|u| py::truthy(u));
+    let url = files.get(&bits.to_string()).filter(|u| values::truthy(u));
     let Some(url) = url else {
         let mut sizes: Vec<&String> = files.keys().collect();
         sizes.sort();

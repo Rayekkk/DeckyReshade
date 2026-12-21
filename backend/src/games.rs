@@ -20,7 +20,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::install::{basename, dirname};
-use crate::py;
+use crate::values;
 
 /// Proxy DLL names ReShade can run as (it exports their entry points), in the order the panel lists them. dinput8
 /// is a loader of last resort: ReShade then hooks whichever graphics API the game uses.
@@ -107,7 +107,9 @@ pub struct PeInfo {
 }
 
 fn text(path: &Path) -> Option<String> {
-    std::fs::read(path).ok().map(|d| py::lines(&d).join("\n"))
+    std::fs::read(path)
+        .ok()
+        .map(|d| values::lines(&d).join("\n"))
 }
 
 fn values(text: &str, key: &str) -> Vec<String> {
@@ -301,8 +303,8 @@ pub fn shortcuts(steam_root: &Path) -> Vec<Game> {
             let Value::Object(entry) = entry else {
                 continue;
             };
-            let exe = entry.get("exe").map(py::str_of).unwrap_or_default();
-            let exe = py::strip(&exe).trim_matches('"').to_owned();
+            let exe = entry.get("exe").map(values::str_of).unwrap_or_default();
+            let exe = values::strip(&exe).trim_matches('"').to_owned();
             let Some(Value::Number(appid)) = entry.get("appid") else {
                 continue;
             };
@@ -311,8 +313,8 @@ pub fn shortcuts(steam_root: &Path) -> Vec<Game> {
                 continue;
             }
             let appid = (appid.as_i64().unwrap_or(0) as u64) & 0xFFFF_FFFF;
-            let name = match entry.get("appname").filter(|v| py::truthy(v)) {
-                Some(name) => py::str_of(name),
+            let name = match entry.get("appname").filter(|v| values::truthy(v)) {
+                Some(name) => values::str_of(name),
                 None => basename(&exe).to_owned(),
             };
             put(

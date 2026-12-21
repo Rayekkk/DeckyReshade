@@ -20,7 +20,7 @@ use dk::net::{Cancel, Options};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::py;
+use crate::values;
 
 const LIST_URL: &str =
     "https://raw.githubusercontent.com/crosire/reshade-shaders/list/EffectPackages.ini";
@@ -103,7 +103,7 @@ impl Ini {
             At::None => None,
         };
         for raw in text.split_inclusive('\n') {
-            let trimmed = py::strip(raw);
+            let trimmed = values::strip(raw);
             let clean = if trimmed.starts_with('#') || trimmed.starts_with(';') {
                 ""
             } else {
@@ -122,7 +122,7 @@ impl Ini {
                 }
                 continue;
             }
-            let cur_indent = raw.chars().position(|c| !py::space(c)).unwrap_or(0);
+            let cur_indent = raw.chars().position(|c| !values::space(c)).unwrap_or(0);
             // a continuation line
             if let (Some(_), Some(o)) = (section_of(&at), option)
                 && cur_indent > indent_level
@@ -162,8 +162,8 @@ impl Ini {
             if found[1].is_empty() {
                 failed = true;
             }
-            let name = found[1].trim_end_matches(py::space).to_owned();
-            let value = py::strip(&found[3]).to_owned();
+            let name = found[1].trim_end_matches(values::space).to_owned();
+            let value = values::strip(&found[3]).to_owned();
             let options = match s {
                 usize::MAX => &mut ini.defaults,
                 s => &mut ini.sections[s].1,
@@ -188,7 +188,7 @@ impl Ini {
         if failed {
             return None;
         }
-        let join = |lines: &Vec<String>| json!(lines.join("\n").trim_end_matches(py::space));
+        let join = |lines: &Vec<String>| json!(lines.join("\n").trim_end_matches(values::space));
         for (i, (_, v)) in ini.defaults.iter_mut().enumerate() {
             *v = join(&default_values[i]);
         }
@@ -251,8 +251,8 @@ fn parse_list(text: &str) -> Result<Vec<Value>, Error> {
         Ini::parse(text).ok_or_else(|| error("The shader package list could not be read."))?;
     let (mut packages, mut seen) = (vec![], BTreeSet::new());
     for (_, p) in &ini.sections {
-        let name = py::strip(&ini.get(p, "PackageName")).to_owned();
-        let url = py::strip(&ini.get(p, "DownloadUrl")).to_owned();
+        let name = values::strip(&ini.get(p, "PackageName")).to_owned();
+        let url = values::strip(&ini.get(p, "DownloadUrl")).to_owned();
         let (scheme, host) = urlsplit(&url);
         if name.is_empty()
             || scheme != "https"
@@ -267,13 +267,13 @@ fn parse_list(text: &str) -> Result<Vec<Value>, Error> {
         let deny: Vec<String> = ini
             .get(p, "DenyEffectFiles")
             .split(',')
-            .map(py::strip)
+            .map(values::strip)
             .filter(|f| !f.is_empty())
             .map(str::to_lowercase)
             .collect();
         let has = |k: &str| p.get(k).or_else(|| ini.defaults.get(k)) == Some(&json!("1"));
         packages.push(json!({
-            "id": id, "name": name, "description": py::strip(&ini.get(p, "PackageDescription")),
+            "id": id, "name": name, "description": values::strip(&ini.get(p, "PackageDescription")),
             "url": url, "default": has("Enabled"), "required": has("Required"),
             "shaders": subfolder(&ini.get(p, "InstallPath"), "shaders"),
             "textures": subfolder(&ini.get(p, "TextureInstallPath"), "textures"),
@@ -502,7 +502,7 @@ fn put_in_place(
 pub async fn install(root: &Path, package: &Value, cancel: &Cancel) -> Result<(), Error> {
     let (id, name) = (
         text_of(package, "id").to_owned(),
-        py::str_of(&package["name"]),
+        values::str_of(&package["name"]),
     );
     let part = root.join(format!(".{id}.part"));
     let _ = std::fs::remove_dir_all(&part);
