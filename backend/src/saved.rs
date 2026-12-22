@@ -132,10 +132,13 @@ impl Release {
     }
 
     pub fn save(&mut self, path: &Path) -> Result<(), Error> {
+        // a time that is still the same stays as it is written
+        let was = self.saved.get("checked_at").and_then(Value::as_f64);
+        let checked_at = self.checked_at.filter(|at| was != Some(*at));
         let fields = [
             ("latest", self.latest.as_ref().map(|v| json!(v))),
             ("check_error", self.check_error.as_ref().map(|v| json!(v))),
-            ("checked_at", self.checked_at.map(|v| json!(v))),
+            ("checked_at", checked_at.map(|v| json!(v))),
             ("version", self.version.as_ref().map(|v| json!(v))),
             ("addon", self.addon.map(|v| json!(v))),
         ];

@@ -71,7 +71,7 @@ fn files_of_a_released_version_are_read_and_saved_back() {
 #[test]
 fn one_field_of_a_wrong_kind_costs_only_that_field() {
     let dir = Scratch::new("one-field");
-    let whole = json!({"version": "6.4.1", "addon": true, "latest": "6.5.1", "checked_at": 5.5,
+    let whole = json!({"version": "6.4.1", "addon": true, "latest": "6.5.1", "checked_at": 5,
                        "check_error": "why", "future": [1]});
     for field in ["version", "addon", "latest", "checked_at", "check_error"] {
         let mut saved = whole.clone();
