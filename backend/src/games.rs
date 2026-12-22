@@ -2,25 +2,26 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! Installed Steam games, their Windows executables, and what each one needs from ReShade (reshade_games.py).
+//! Installed Steam games, their Windows executables, and what each one needs from ReShade.
 //!
 //! ReShade goes next to the executable that actually renders (Windows looks for a DLL in the program's own folder
 //! first), as a 32- or 64-bit DLL to match it, named after the graphics API the game loads. All three are read from
 //! the executable itself: the bitness from its PE header, the API from its import table, else from the DLL names it
 //! mentions (games that load Direct3D at run time). The user can override both choices in the panel. Folders are
-//! listed in the order the file system gives them, like Python's `os.walk`, so ties between executables fall the same.
+//! listed in the order the file system gives them, which decides between executables that look equally good.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::install::{basename, dirname};
-use crate::values;
+use crate::install::{absolute, basename, dirname};
+use crate::paths::{self, path};
 
 /// Proxy DLL names ReShade can run as (it exports their entry points), in the order the panel lists them. dinput8
 /// is a loader of last resort: ReShade then hooks whichever graphics API the game uses.
@@ -99,6 +100,16 @@ pub struct Game {
     pub nonsteam: bool,
 }
 
+/// An executable the panel offers.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Candidate {
+    /// relative to the game's folder
+    pub exe: String,
+    pub bits: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub running: bool,
+}
+
 /// A Windows executable's bitness and the DLLs it imports (lower case).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeInfo {
@@ -107,9 +118,7 @@ pub struct PeInfo {
 }
 
 fn text(path: &Path) -> Option<String> {
-    std::fs::read(path)
-        .ok()
-        .map(|d| values::lines(&d).join("\n"))
+    Some(paths::decode(&std::fs::read(path).ok()?))
 }
 
 fn values(text: &str, key: &str) -> Vec<String> {
@@ -119,31 +128,22 @@ fn values(text: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// `os.path.abspath` for realpath, which wants an absolute path.
-fn abs(path: &str) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
-}
-
-fn s(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
 /// Steam library roots, the main one first.
 pub fn libraries(steam_root: &Path) -> Vec<String> {
-    let mut roots = vec![s(steam_root)];
+    let mut roots = vec![paths::text(steam_root)];
     let Some(text) = text(&steam_root.join("steamapps").join("libraryfolders.vdf")) else {
         return roots;
     };
-    for path in values(&text, "path") {
-        let real = dk::fs::realpath(&abs(&path));
-        if !roots.iter().any(|r| dk::fs::realpath(&abs(r)) == real) {
-            roots.push(path);
+    let real = |root: &str| dk::fs::realpath(&absolute(path(root)));
+    for root in values(&text, "path") {
+        if !roots.iter().any(|known| real(known) == real(&root)) {
+            roots.push(root);
         }
     }
     roots
 }
 
-/// A folder's entry names in the order the file system lists them (`os.listdir`); `None` when it cannot be read.
+/// A folder's entry names in the order the file system lists them; `None` when it cannot be read.
 fn listdir(dir: &Path) -> Option<Vec<OsString>> {
     Some(
         std::fs::read_dir(dir)
@@ -154,7 +154,7 @@ fn listdir(dir: &Path) -> Option<Vec<OsString>> {
     )
 }
 
-/// Insert or replace by app id, keeping the first one's place (a Python dict).
+/// Insert or replace by app id, keeping the first one's place.
 fn put(games: &mut Vec<Game>, game: Game) {
     match games.iter_mut().find(|g| g.appid == game.appid) {
         Some(slot) => *slot = game,
@@ -171,7 +171,7 @@ fn by_name(games: &mut [Game]) {
 pub fn scan(steam_root: &Path) -> Vec<Game> {
     let mut games = vec![];
     for lib in libraries(steam_root) {
-        let apps = Path::new(&lib).join("steamapps");
+        let apps = path(&lib).join("steamapps");
         let Some(names) = listdir(&apps) else {
             continue;
         };
@@ -191,7 +191,6 @@ pub fn scan(steam_root: &Path) -> Vec<Game> {
             let (Some(appid), Some(installdir)) = (appid.first(), installdir.first()) else {
                 continue;
             };
-            // shortcut: ASCII digits only, Python's isdigit()/int() also take other scripts' digits
             let Some(appid) = appid
                 .bytes()
                 .all(|b| b.is_ascii_digit())
@@ -208,7 +207,7 @@ pub fn scan(steam_root: &Path) -> Vec<Game> {
                 continue;
             }
             let title = title.first().unwrap_or(installdir).clone();
-            let install_dir = apps.join("common").join(installdir);
+            let install_dir = apps.join("common").join(path(installdir));
             if TOOLS.is_match(&title) || !install_dir.is_dir() {
                 continue;
             }
@@ -216,8 +215,8 @@ pub fn scan(steam_root: &Path) -> Vec<Game> {
                 &mut games,
                 Game {
                     appid,
-                    name: title,
-                    install_dir: s(&install_dir),
+                    name: paths::shown(&title),
+                    install_dir: paths::text(&install_dir),
                     exe: None,
                     nonsteam: false,
                 },
@@ -229,11 +228,11 @@ pub fn scan(steam_root: &Path) -> Vec<Game> {
 }
 
 /// One map of Steam's binary KeyValues (shortcuts.vdf) from `i`: 0x00 nested map, 0x01 string, 0x02 int32, 0x08
-/// end; other numbers are skipped; keys in lower case. The data may end without its last 0x08. `None` where Python
-/// raised (ValueError, struct.error).
+/// end; other numbers are skipped; keys in lower case. The data may end without its last 0x08. `None` for data that is
+/// cut off or of another kind.
 fn binary_map(data: &[u8], mut i: usize, depth: usize) -> Option<(Map<String, Value>, usize)> {
     if depth > 900 {
-        return None; // shortcut: Python's RecursionError escaped the scan; a file nested this deep is not Steam's
+        return None; // a file nested this deep is not Steam's
     }
     let mut node = Map::new();
     while i < data.len() {
@@ -253,7 +252,7 @@ fn binary_map(data: &[u8], mut i: usize, depth: usize) -> Option<(Map<String, Va
             }
             0x01 => {
                 let end = i + data.get(i..)?.iter().position(|b| *b == 0)?;
-                let text = String::from_utf8_lossy(&data[i..end]).into_owned();
+                let text = paths::decode(&data[i..end]);
                 i = end + 1;
                 Value::String(text)
             }
@@ -284,12 +283,8 @@ pub fn shortcuts(steam_root: &Path) -> Vec<Game> {
         return games;
     };
     for user in users {
-        let path = steam_root
-            .join("userdata")
-            .join(user)
-            .join("config")
-            .join("shortcuts.vdf");
-        let Ok(data) = std::fs::read(path) else {
+        let config = steam_root.join("userdata").join(user).join("config");
+        let Ok(data) = std::fs::read(config.join("shortcuts.vdf")) else {
             continue;
         };
         let Some((root, _)) = binary_map(&data, 0, 0) else {
@@ -299,31 +294,30 @@ pub fn shortcuts(steam_root: &Path) -> Vec<Game> {
             continue;
         };
         for entry in entries.values() {
-            // shortcut: a value that is not a map raised AttributeError in Python; Steam never writes one
             let Value::Object(entry) = entry else {
                 continue;
             };
-            let exe = entry.get("exe").map(values::str_of).unwrap_or_default();
-            let exe = values::strip(&exe).trim_matches('"').to_owned();
+            let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("");
+            let exe = text("exe").trim().trim_matches('"');
             let Some(Value::Number(appid)) = entry.get("appid") else {
                 continue;
             };
             // native Linux shortcuts (and Heroic/Lutris launchers) have no Windows exe to put ReShade by
-            if !exe.to_lowercase().ends_with(".exe") || !Path::new(&exe).is_file() {
+            if !exe.to_lowercase().ends_with(".exe") || !path(exe).is_file() {
                 continue;
             }
             let appid = (appid.as_i64().unwrap_or(0) as u64) & 0xFFFF_FFFF;
-            let name = match entry.get("appname").filter(|v| values::truthy(v)) {
-                Some(name) => values::str_of(name),
-                None => basename(&exe).to_owned(),
+            let name = match text("appname") {
+                "" => basename(exe),
+                name => name,
             };
             put(
                 &mut games,
                 Game {
                     appid,
-                    name,
-                    install_dir: dirname(&exe),
-                    exe: Some(basename(&exe).to_owned()),
+                    name: paths::shown(name),
+                    install_dir: dirname(exe),
+                    exe: Some(basename(exe).to_owned()),
                     nonsteam: true,
                 },
             );
@@ -340,7 +334,7 @@ pub fn all_games(steam_root: &Path) -> Vec<Game> {
     games
 }
 
-/// Up to `n` bytes from the file's position (Python's `f.read(n)`).
+/// Up to `n` bytes from the file's position.
 fn read_n(file: &mut std::fs::File, n: u64) -> std::io::Result<Vec<u8>> {
     let mut out = vec![];
     file.take(n).read_to_end(&mut out)?;
@@ -432,7 +426,7 @@ pub fn pe_info(path: &Path) -> Option<PeInfo> {
     Some(PeInfo { bits, imports })
 }
 
-/// Which of `names` occur (case-insensitively) in the first SCAN_LIMIT bytes of `path`, read in Python's 4 MiB
+/// Which of `names` occur (case-insensitively) in the first SCAN_LIMIT bytes of `path`, read in 4 MiB
 /// chunks; reading stops early once any of `enough` is found. An unreadable file names what was read so far.
 fn mentions(path: &Path, names: &[&str], enough: &[&str]) -> BTreeSet<String> {
     let mut found: BTreeSet<String> = BTreeSet::new();
@@ -547,11 +541,10 @@ fn folder_imports(folder: &Path) -> BTreeSet<String> {
     let Some(names) = listdir(folder) else {
         return BTreeSet::new();
     };
-    let mut names: Vec<String> = names
+    let mut names: Vec<OsString> = names
         .into_iter()
-        .filter_map(|n| n.into_string().ok())
         .filter(|n| {
-            let lower = n.to_lowercase();
+            let lower = n.to_string_lossy().to_lowercase();
             lower.ends_with(".dll") && !ours(&lower)
         })
         .collect();
@@ -589,11 +582,7 @@ fn running_exes() -> BTreeSet<String> {
         };
         for arg in data.split(|b| *b == 0).take(3) {
             if arg.to_ascii_lowercase().ends_with(b".exe") {
-                found.insert(
-                    String::from_utf8_lossy(arg)
-                        .replace('\\', "/")
-                        .to_lowercase(),
-                );
+                found.insert(paths::decode(arg).replace('\\', "/").to_lowercase());
             }
         }
     }
@@ -628,7 +617,7 @@ fn score(rel: &str, size: u64, game_name: &str) -> f64 {
     score - 5.0 * rel.matches('/').count() as f64
 }
 
-/// A folder's entries as `os.walk` sorts them: (name, is a folder with links followed, is a link).
+/// A folder's entries: (name, is a folder with links followed, is a link).
 fn entries(dir: &Path) -> Option<Vec<(OsString, bool, bool)>> {
     let list = std::fs::read_dir(dir).ok()?;
     Some(
@@ -645,93 +634,66 @@ fn entries(dir: &Path) -> Option<Vec<(OsString, bool, bool)>> {
     )
 }
 
-/// Executables worth offering for one game, best first, and whether it ships anti-cheat:
-/// (`[{"exe": path relative to install_dir, "bits"}]`, anti-cheat). `os.walk` from the top, linked
-/// folders listed but not entered. shortcut: an executable whose path is not UTF-8 is not offered (Python listed it
-/// with `\udcXX` escapes), rare in Steam folders.
-pub fn inspect(game: &Game) -> (Vec<Map<String, Value>>, bool) {
-    let install_dir = game.install_dir.as_str();
-    let slashes = |p: &str| p.matches('/').count();
-    let base_depth = slashes(install_dir.trim_end_matches('/'));
-    let folder = basename(install_dir.trim_end_matches('/')).to_lowercase();
+/// Executables worth offering for one game, best first, and whether it ships anti-cheat. The folder is walked from the
+/// top; linked folders are not entered.
+pub fn inspect(game: &Game) -> (Vec<Candidate>, bool) {
+    let install_dir = game.install_dir.trim_end_matches('/');
+    let folder = basename(install_dir).to_lowercase();
     let running = running_exes();
-    let mut found: Vec<(f64, Map<String, Value>)> = vec![];
+    let mut found: Vec<(f64, Candidate)> = vec![];
     let mut anticheat = false;
-    // (folder path as text, its path relative to install_dir)
-    let mut todo: Vec<(PathBuf, String)> = vec![(PathBuf::from(install_dir), String::new())];
-    while let Some((root, rel_root)) = todo.pop() {
+    // folders relative to install_dir ("" is that one)
+    let mut todo: Vec<(String, usize)> = vec![(String::new(), 0)];
+    while let Some((rel_root, depth)) = todo.pop() {
+        let root = match rel_root.is_empty() {
+            true => path(&game.install_dir),
+            false => path(&game.install_dir).join(path(&rel_root)),
+        };
         let Some(list) = entries(&root) else {
             continue;
         };
-        let lowered = |n: &OsString| n.to_string_lossy().to_lowercase();
-        if list
-            .iter()
-            .any(|(n, _, _)| ANTICHEAT.iter().any(|m| lowered(n).contains(m)))
-        {
-            anticheat = true;
-        }
-        let depth = slashes(&root.to_string_lossy()).saturating_sub(base_depth);
-        let (dirs, files): (Vec<_>, Vec<_>) = list.into_iter().partition(|(_, dir, _)| *dir);
-        for (name, _, _) in &files {
-            let Some(name) = name.to_str() else { continue };
-            if !name.to_lowercase().ends_with(".exe") {
+        let inside = |name: &str| match rel_root.is_empty() {
+            true => name.to_owned(),
+            false => format!("{rel_root}/{name}"),
+        };
+        let mut folders = vec![];
+        for (name, is_folder, link) in list {
+            let name = paths::text(Path::new(&name));
+            let lower = name.to_lowercase();
+            anticheat |= ANTICHEAT.iter().any(|mark| lower.contains(mark));
+            if is_folder {
+                if depth < MAX_DEPTH && !link && !SKIP_DIRS.contains(&lower.as_str()) {
+                    folders.push((inside(&name), depth + 1));
+                }
                 continue;
             }
-            let path = root.join(name);
-            let Some(info) = pe_info(&path) else {
+            if !lower.ends_with(".exe") {
+                continue;
+            }
+            let file = root.join(path(&name));
+            let (Some(info), Ok(meta)) = (pe_info(&file), std::fs::metadata(&file)) else {
                 continue;
             };
-            let rel = match rel_root.is_empty() {
-                true => name.to_owned(),
-                false => format!("{rel_root}/{name}"),
-            };
-            let Ok(meta) = std::fs::metadata(&path) else {
-                continue;
-            };
-            let mut candidate = Map::new();
-            candidate.insert("exe".into(), json!(rel));
-            candidate.insert("bits".into(), json!(info.bits));
-            let mut points = score(&rel, meta.len(), &game.name);
-            // under Proton the path is S:/steamapps/common/<folder>/<rel>: the folder keeps another game's Game.exe
+            let exe = inside(&name);
+            let mut points = score(&exe, meta.len(), &game.name);
+            // under Proton the path is S:/steamapps/common/<folder>/<exe>: the folder keeps another game's Game.exe
             // out
-            let suffix = format!("/{folder}/{}", rel.to_lowercase());
-            if running.iter().any(|p| p.ends_with(&suffix)) {
-                candidate.insert("running".into(), json!(true));
+            let suffix = format!("/{folder}/{}", exe.to_lowercase());
+            let running = running.iter().any(|started| started.ends_with(&suffix));
+            if running {
                 points += 2e9;
-            } else if game.exe.as_deref() == Some(rel.as_str()) {
+            } else if game.exe.as_ref() == Some(&exe) {
                 points += 1e9;
             }
-            found.push((points, candidate));
-        }
-        if depth >= MAX_DEPTH {
-            continue;
+            let bits = info.bits;
+            found.push((points, Candidate { exe, bits, running }));
         }
         // depth first, in listing order: pushed last to first
-        for (name, _, link) in dirs.iter().rev() {
-            let lower = lowered(name);
-            if *link || SKIP_DIRS.contains(&lower.as_str()) {
-                continue;
-            }
-            let Some(text) = name.to_str() else {
-                // walked for anti-cheat, its executables not offered
-                todo.push((root.join(name), "\u{0}".into()));
-                continue;
-            };
-            let rel = match rel_root.is_empty() {
-                true => text.to_owned(),
-                false => format!("{rel_root}/{text}"),
-            };
-            todo.push((root.join(name), rel));
-        }
+        todo.extend(folders.into_iter().rev());
     }
-    found.retain(|(_, c)| !c["exe"].as_str().unwrap_or("").contains('\0'));
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let candidates = found
-        .into_iter()
-        .take(MAX_CANDIDATES)
-        .map(|(_, c)| c)
-        .collect();
-    (candidates, anticheat)
+    found.truncate(MAX_CANDIDATES);
+    (found.into_iter().map(|(_, c)| c).collect(), anticheat)
 }
 
 #[cfg(test)]

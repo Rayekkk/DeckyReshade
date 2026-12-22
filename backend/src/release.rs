@@ -2,8 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! ReShade itself, fetched from reshade.me on the device, and the shader compiler it needs under Proton
-//! (reshade_release.py).
+//! ReShade itself, fetched from reshade.me on the device, and the shader compiler it needs under Proton.
 //!
 //! ReShade is not published on GitHub; its homepage links the current installer as
 //! `/downloads/ReShade_Setup_<version>[_Addon].exe`, and that link is the version check. The installer is a Windows
@@ -24,10 +23,8 @@ use std::sync::LazyLock;
 use dk::Error;
 use dk::net::{Cancel, NetError, Options};
 use regex::Regex;
-use serde_json::Value;
 
 use crate::games::machine_bits;
-use crate::values;
 
 const HOME_URL: &str = "https://reshade.me/";
 /// version -> SHA-256 of `ReShade_Setup_<version>.exe` and of `ReShade_Setup_<version>_Addon.exe`
@@ -127,7 +124,6 @@ const AUTOHDR: [Pinned; 2] = [
         sha256: "189f09998d7767cf164443f4e5e7bd3af3c16c412ffbfa90bc9e94dd4d559e54",
     },
 ];
-/// In Python's dict order: 64 first.
 const DLLS: [(u32, &str); 2] = [(64, "ReShade64.dll"), (32, "ReShade32.dll")];
 const MAX_PAGE: usize = 2 << 20;
 const MAX_SETUP: usize = 64 << 20;
@@ -141,69 +137,15 @@ static LINK: LazyLock<Regex> = LazyLock::new(|| {
 static BUILD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\d+\.\d+\.\d+(-addon)?(\.part)?$").unwrap());
 
-pub fn error(message: impl Into<String>) -> Error {
-    Error::new("ReleaseError", message)
-}
-
-/// `int(text)`: surrounding whitespace, a sign, single underscores between digits.
-fn py_int(text: &str) -> Option<i128> {
-    let text = values::strip(text);
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    if digits.is_empty()
-        || digits.starts_with('_')
-        || digits.ends_with('_')
-        || digits.contains("__")
-    {
-        return None;
-    }
-    let mut value: i128 = 0;
-    for c in digits.chars().filter(|c| *c != '_') {
-        value = value
-            .saturating_mul(10)
-            .saturating_add(i128::from(c.to_digit(10)?));
-    }
-    Some(if negative { -value } else { value })
-}
-
-/// `tuple(int(part) for part in version.split("."))`, with Python's errors for a value read from a file.
-pub fn version_tuple(version: &Value) -> Result<Vec<i128>, Error> {
-    let Value::String(version) = version else {
-        return Err(Error::new(
-            "AttributeError",
-            format!(
-                "'{}' object has no attribute 'split'",
-                values::type_name(version)
-            ),
-        ));
-    };
-    version
-        .split('.')
-        .map(|part| {
-            py_int(part).ok_or_else(|| {
-                Error::new(
-                    "ValueError",
-                    format!(
-                        "invalid literal for int() with base 10: {}",
-                        values::quoted(part)
-                    ),
-                )
-            })
-        })
-        .collect()
-}
-
-fn tuple(version: &str) -> Vec<i128> {
-    version_tuple(&Value::String(version.into())).unwrap_or_default()
+/// The numbers of a version, None when it is not made of numbers only.
+pub fn version_tuple(version: &str) -> Option<Vec<u64>> {
+    version.split('.').map(|part| part.parse().ok()).collect()
 }
 
 /// The known versions, newest first.
 pub fn versions() -> Vec<&'static str> {
     let mut list: Vec<&str> = KNOWN.iter().map(|k| k.0).collect();
-    list.sort_by_key(|v| std::cmp::Reverse(tuple(v)));
+    list.sort_by_key(|v| std::cmp::Reverse(version_tuple(v)));
     list
 }
 
@@ -219,7 +161,7 @@ fn pinned_setup(version: &str, addon: bool) -> Option<&'static str> {
         .map(|k| if addon { k.2 } else { k.1 })
 }
 
-/// The newest version reshade.me links; `ReleaseError` when it cannot be told.
+/// The newest version reshade.me links; an error when it cannot be told.
 pub async fn latest_version(cancel: &Cancel) -> Result<String, Error> {
     let options = Options {
         limit: MAX_PAGE,
@@ -228,7 +170,7 @@ pub async fn latest_version(cancel: &Cancel) -> Result<String, Error> {
     };
     let page = dk::net::get(HOME_URL, None, &options)
         .await
-        .map_err(|e| error(format!("Could not check for a new ReShade: {e}.")))?;
+        .map_err(|e| Error::refusal(format!("Could not check for a new ReShade: {e}.")))?;
     newest_linked(&String::from_utf8_lossy(&page))
 }
 
@@ -237,12 +179,13 @@ fn newest_linked(page: &str) -> Result<String, Error> {
     let mut best: Option<&str> = None;
     for found in LINK.captures_iter(page) {
         let v = found.get(1).map_or("", |m| m.as_str());
-        if best.is_none_or(|b| tuple(v) > tuple(b)) {
+        if best.is_none_or(|b| version_tuple(v) > version_tuple(b)) {
             best = Some(v);
         }
     }
-    best.map(str::to_owned)
-        .ok_or_else(|| error("reshade.me no longer shows a download link the plugin understands."))
+    best.map(str::to_owned).ok_or_else(|| {
+        Error::refusal("reshade.me no longer shows a download link the plugin understands.")
+    })
 }
 
 /// Folder name of one ReShade build: '6.8.0' or '6.8.0-addon'.
@@ -279,20 +222,21 @@ fn machine(data: &[u8]) -> Option<u32> {
 
 /// Write ReShade32.dll and ReShade64.dll from an installer into folder.
 fn extract(setup: &Path, folder: &Path) -> Result<(), Error> {
-    let unreadable = || error("The download is not a ReShade installer this plugin can read.");
+    let unreadable =
+        || Error::refusal("The download is not a ReShade installer this plugin can read.");
     let file = std::fs::File::open(setup)?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| unreadable())?;
     for (bits, name) in DLLS {
         let mut member = archive.by_name(name).map_err(|_| unreadable())?;
         if member.size() > MAX_DLL {
-            return Err(error(format!(
+            return Err(Error::refusal(format!(
                 "{name} in the installer is larger than expected."
             )));
         }
         let mut data = vec![];
         member.read_to_end(&mut data).map_err(|_| unreadable())?;
         if machine(&data) != Some(bits) {
-            return Err(error(format!(
+            return Err(Error::refusal(format!(
                 "{name} in the installer is not a {bits}-bit Windows DLL."
             )));
         }
@@ -318,7 +262,7 @@ pub async fn fetch(root: &Path, version: &str, addon: bool, cancel: &Cancel) -> 
         return Ok(());
     }
     let Some(pinned) = pinned_setup(version, addon) else {
-        return Err(error(format!(
+        return Err(Error::refusal(format!(
             "ReShade {version} has no known SHA-256 in this DeckyReshade version, so it is not installed; it comes \
              with a plugin update."
         )));
@@ -342,7 +286,9 @@ pub async fn fetch(root: &Path, version: &str, addon: bool, cancel: &Cancel) -> 
         };
         dk::net::download(&url, &setup, Some(pinned), &options, None)
             .await
-            .map_err(|e| error(format!("ReShade {version} could not be downloaded: {e}.")))?;
+            .map_err(|e| {
+                Error::refusal(format!("ReShade {version} could not be downloaded: {e}."))
+            })?;
         let (setup_, part_) = (setup.clone(), part.clone());
         dk::blocking(move || extract(&setup_, &part_)).await?;
         std::fs::remove_file(&setup)?;
@@ -353,7 +299,7 @@ pub async fn fetch(root: &Path, version: &str, addon: bool, cancel: &Cancel) -> 
     .await;
     rmtree(&part);
     result.map_err(|e| match e.is_os() {
-        true => error(format!("ReShade could not be saved ({}).", e.shown())),
+        true => Error::refusal(format!("ReShade could not be saved ({}).", e.shown())),
         false => e,
     })
 }
@@ -378,12 +324,11 @@ async fn fetch_pinned(
     for known in files {
         let path = path_for(known.bits);
         let (kept, size, sha256) = (path.clone(), known.size as u64, known.sha256);
-        let current = tokio::task::spawn_blocking(move || {
-            std::fs::metadata(&kept).map(|m| m.len()).ok() == Some(size)
-                && dk::fs::sha256_file(&kept).is_ok_and(|s| s == sha256)
+        let current = dk::blocking(move || {
+            Ok(std::fs::metadata(&kept).is_ok_and(|m| m.len() == size)
+                && dk::fs::sha256_file(&kept).is_ok_and(|s| s == sha256))
         })
-        .await
-        .map_err(|e| Error::new("PanicException", e.to_string()))?;
+        .await?;
         if current {
             continue;
         }
@@ -395,7 +340,9 @@ async fn fetch_pinned(
         let url = format!("{base}{}", known.name);
         dk::net::download(&url, &path, Some(known.sha256), &options, None)
             .await
-            .map_err(|e: NetError| error(format!("{what} could not be downloaded: {e}.")))?;
+            .map_err(|e: NetError| {
+                Error::refusal(format!("{what} could not be downloaded: {e}."))
+            })?;
     }
     Ok(())
 }
@@ -443,21 +390,13 @@ pub fn prune(root: &Path, keep: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
-    fn versions_read_as_in_python() {
+    fn versions_are_known_and_read_as_numbers() {
         assert_eq!(fallback(), "6.9.0");
         assert_eq!(versions().last(), Some(&"6.3.3"));
-        assert_eq!(version_tuple(&json!(" 6.1_0.+2")).unwrap(), [6, 10, 2]);
-        assert_eq!(
-            version_tuple(&json!("6.x")).unwrap_err().name(),
-            "ValueError"
-        );
-        assert_eq!(
-            version_tuple(&json!(6)).unwrap_err().name(),
-            "AttributeError"
-        );
+        assert_eq!(version_tuple("6.10.2"), Some(vec![6, 10, 2]));
+        assert_eq!(version_tuple("6.x"), None);
         assert_eq!(variant("6.8.0", true), "6.8.0-addon");
     }
 
@@ -525,11 +464,12 @@ mod tests {
     }
 
     #[test]
-    fn version_parts_are_whole_numbers_as_in_python() {
-        let read = |text: &str| version_tuple(&json!(text)).ok();
-        assert_eq!(read("-6.+8.1_000. 7 "), Some(vec![-6, 8, 1000, 7]));
-        for bad in ["", "-", "+", "_1", "1_", "1__0", "--1", "6..0"] {
-            assert_eq!(read(bad), None, "{bad:?}");
+    fn version_parts_are_whole_numbers() {
+        assert_eq!(version_tuple("6.08.1000"), Some(vec![6, 8, 1000]));
+        for bad in [
+            "", "-", "+", "_1", "1_", "1__0", "--1", "-1", "6..0", "6. 1",
+        ] {
+            assert_eq!(version_tuple(bad), None, "{bad:?}");
         }
     }
 
@@ -622,7 +562,7 @@ mod tests {
 
     use crate::games::pe_info;
     use crate::games::tests::pe;
-    use crate::tests::{Scratch, any_json, cases, stopped};
+    use crate::tests::{Scratch, cases, stopped};
     use proptest::collection::vec;
     use proptest::prelude::*;
     use proptest::sample::Index;
@@ -643,21 +583,14 @@ mod tests {
         #![proptest_config(cases(256))]
 
         #[test]
-        fn a_version_is_its_numbers_or_an_error(
+        fn a_version_is_its_numbers_or_nothing(
             numbers in vec(any::<u64>(), 1..5),
             text in "[0-9+_ .x٣-]{0,60}",
-            other in any_json(),
         ) {
             let parts: Vec<String> = numbers.iter().map(u64::to_string).collect();
-            let want: Vec<i128> = numbers.into_iter().map(i128::from).collect();
-            prop_assert_eq!(version_tuple(&json!(parts.join("."))).unwrap(), want);
-            match version_tuple(&json!(text)) {
-                Ok(found) => prop_assert_eq!(found.len(), text.split('.').count()),
-                Err(e) => prop_assert_eq!(e.name(), "ValueError"),
-            }
-            if !other.is_string() {
-                let e = version_tuple(&other).unwrap_err();
-                prop_assert_eq!(e.name(), "AttributeError");
+            prop_assert_eq!(version_tuple(&parts.join(".")), Some(numbers));
+            if let Some(found) = version_tuple(&text) {
+                prop_assert_eq!(found.len(), text.split('.').count());
             }
         }
     }

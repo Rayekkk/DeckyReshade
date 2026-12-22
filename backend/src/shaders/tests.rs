@@ -4,13 +4,13 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn package_ids_as_in_python() {
+fn a_package_id_is_its_name_in_plain_letters() {
     assert_eq!(package_id("SweetFX by CeeJay.dk"), "sweetfx-by-ceejay-dk");
     assert_eq!(package_id("qUINT by Marty McFly"), "quint-by-marty-mcfly");
 }
 
 #[test]
-fn the_list_reads_as_in_python() {
+fn the_list_gives_the_packages_from_github() {
     // 1.1.0's parse_list of the same text; a package from anywhere but GitHub is left out
     let text = "[00]\nEnabled=1\nRequired=1\nPackageName=Std\nPackageDescription=d\n  more\n\
                 InstallPath=.\\reshade-shaders\\Shaders\\Std\nTextureInstallPath=.\\reshade-shaders\\Textures\n\
@@ -32,7 +32,11 @@ fn unpack_deduplicates_destinations_and_enforces_limits() {
     let dir = std::env::temp_dir().join(format!("reshade-unpack-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let pkg = json!({"shaders": "Std", "textures": "", "deny": []});
+    let pkg = Package {
+        name: "Std".into(),
+        shaders: "Std".into(),
+        ..Default::default()
+    };
 
     let write_zip = |name: &str, entries: &[(&str, &[u8])]| {
         let path = dir.join(name);
@@ -56,7 +60,7 @@ fn unpack_deduplicates_destinations_and_enforces_limits() {
         ],
     );
     let out_dir = dir.join("out");
-    let got = unpack_within(&dup, &out_dir, &pkg, "Std", 1024).unwrap();
+    let got = unpack_within(&dup, &out_dir, &pkg, 1024).unwrap();
     assert_eq!(got, vec!["Shaders/Std/A.fx"]);
     assert_eq!(
         std::fs::read(out_dir.join("Shaders/Std/A.fx")).unwrap(),
@@ -65,7 +69,7 @@ fn unpack_deduplicates_destinations_and_enforces_limits() {
 
     // Real decompressed bytes exceeding the limit must fail even if compressed size is tiny.
     let big = write_zip("big.zip", &[("repo-main/Shaders/Big.fx", &[b'x'; 256])]);
-    let err = unpack_within(&big, &dir.join("out2"), &pkg, "Std", 64).unwrap_err();
+    let err = unpack_within(&big, &dir.join("out2"), &pkg, 64).unwrap_err();
     assert!(err.message().contains("size limit"), "{err}");
 
     // Exceeding MAX_MEMBERS must fail upfront.
@@ -79,7 +83,7 @@ fn unpack_deduplicates_destinations_and_enforces_limits() {
         }
         w.finish().unwrap();
     }
-    let err = unpack_within(&many_path, &dir.join("out3"), &pkg, "Std", 1024).unwrap_err();
+    let err = unpack_within(&many_path, &dir.join("out3"), &pkg, 1024).unwrap_err();
     assert!(err.message().contains("too many archive entries"), "{err}");
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -87,7 +91,11 @@ fn unpack_deduplicates_destinations_and_enforces_limits() {
 
 #[test]
 fn only_shaders_and_textures_leave_an_archive() {
-    let pkg = json!({"shaders": "Std", "textures": "", "deny": ["bad.fx"]});
+    let pkg = Package {
+        shaders: "Std".into(),
+        deny: vec!["bad.fx".into()],
+        ..Default::default()
+    };
     for (member, want) in [
         ("r-main/Shaders/Sub/A.fx", Some("Shaders/Std/Sub/A.fx")),
         ("r-main/textures/T.PNG", Some("Textures/T.PNG")),
@@ -117,9 +125,9 @@ fn removing_a_package_leaves_files_another_one_has() {
     }
     let index = json!({"a": ["Shaders/a.fx", "Shaders/both.fxh"],
                        "b": ["Shaders/both.fxh", "Shaders/b.fx"]});
-    save_index(&root, index.as_object().unwrap()).unwrap();
+    save_index(&root, &super::Index::deserialize(&index).unwrap()).unwrap();
     let after = |id: &str| {
-        remove(&root, &json!(id)).unwrap();
+        remove(&root, id).unwrap();
         let files = names.map(|n| root.join("Shaders").join(n).exists());
         (installed(&root).join(" "), files)
     };
@@ -135,10 +143,15 @@ fn a_failed_package_download_changes_nothing() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let index = json!({"a": ["Shaders/a.fx"]});
-    save_index(&root, index.as_object().unwrap()).unwrap();
+    save_index(&root, &super::Index::deserialize(&index).unwrap()).unwrap();
     let cancel = Cancel::new();
     cancel.cancel(); // no network
-    let package = json!({"id": "a", "name": "A", "url": "https://github.com/a/b/archive/main.zip"});
+    let package = Package {
+        id: "a".into(),
+        name: "A".into(),
+        url: "https://github.com/a/b/archive/main.zip".into(),
+        ..Default::default()
+    };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -146,7 +159,7 @@ fn a_failed_package_download_changes_nothing() {
     let e = rt.block_on(install(&root, &package, &cancel)).unwrap_err();
     assert_eq!(e.message(), "A could not be downloaded: cancelled.");
     assert!(!root.join(".a.part").exists());
-    assert_eq!(Value::Object(load_index(&root)), index);
+    assert_eq!(json!(load_index(&root)), index);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -164,7 +177,7 @@ fn empty_brackets_are_no_section() {
     assert!(Ini::parse("[s]\na=1\n[]\nb=2\n").is_none());
     let ini = Ini::parse("[s]\n[]=1\n").unwrap();
     assert_eq!(ini.sections.len(), 1);
-    assert_eq!(ini.get(&ini.sections[0].1, "[]"), "1");
+    assert_eq!(ini.get(&ini.sections[0], "[]"), "1");
 }
 
 #[test]
@@ -183,12 +196,17 @@ fn an_updated_package_replaces_only_its_own_files() {
         }
         let _ = std::fs::remove_dir_all(&part);
         let archive = dir.file("part/package.zip", w.finish().unwrap().into_inner());
-        put_in_place(&root, &part, &archive, &json!({}), id, "Pkg")
+        let package = Package {
+            id: id.into(),
+            name: "Pkg".into(),
+            ..Default::default()
+        };
+        put_in_place(&root, &part, &archive, &package)
     };
     let state = || {
         let files = ["kept.fx", "old.fx", "both.fxh", "new.fx", "other.fx"];
         let read = |n| std::fs::read_to_string(root.join("Shaders").join(n)).unwrap_or_default();
-        (files.map(read), Value::Object(load_index(&root)))
+        (files.map(read), json!(load_index(&root)))
     };
     put("a", &[("kept.fx", "1"), ("old.fx", "1"), ("both.fxh", "1")]).unwrap();
     put("b", &[("both.fxh", "b"), ("other.fx", "b")]).unwrap();
@@ -310,11 +328,14 @@ fn member() -> impl Strategy<Value = String> {
     ]
 }
 
-fn package() -> impl Strategy<Value = Value> {
+fn package() -> impl Strategy<Value = Package> {
     let path = || vec(folder(), 0..5).prop_map(|p| p.join("\\"));
-    (path(), path()).prop_map(|(s, t)| {
-        json!({"shaders": subfolder(&s, "shaders"), "textures": subfolder(&t, "textures"),
-               "deny": ["bad.fx"]})
+    (path(), path()).prop_map(|(s, t)| Package {
+        name: "P".into(),
+        shaders: subfolder(&s, "shaders"),
+        textures: subfolder(&t, "textures"),
+        deny: vec!["bad.fx".into()],
+        ..Default::default()
     })
 }
 
@@ -364,10 +385,9 @@ proptest! {
         }
         match super::parse_list(&text) {
             Ok(found) => {
-                let text = |p: &Value, k: &str| text_of(p, k).to_owned();
                 let found: Vec<_> = found
-                    .iter()
-                    .map(|p| (text(p, "name"), text(p, "url"), p["default"] == true, text(p, "shaders")))
+                    .into_iter()
+                    .map(|p| (p.name, p.url, p.default, p.shaders))
                     .collect();
                 prop_assert_eq!(found, want);
             }
@@ -390,12 +410,12 @@ proptest! {
     ) {
         let text = format!("[p]\nPackageName=N\nDownloadUrl={}{}", origin.0, parts.concat());
         for p in super::parse_list(&text).unwrap_or_default() {
-            prop_assert!(on_github(text_of(&p, "url")), "{}", p);
-            let id = text_of(&p, "id"); // a folder's name
+            prop_assert!(on_github(&p.url), "{:?}", p);
+            let id = &p.id; // a folder's name
             let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
-            prop_assert!((1..=64).contains(&id.len()) && id.bytes().all(plain), "{}", p);
-            for k in ["shaders", "textures"] {
-                prop_assert!(text_of(&p, k).is_empty() || stays_inside(text_of(&p, k)), "{}", p);
+            prop_assert!((1..=64).contains(&id.len()) && id.bytes().all(plain), "{:?}", p);
+            for folder in [&p.shaders, &p.textures] {
+                prop_assert!(folder.is_empty() || stays_inside(folder), "{:?}", p);
             }
         }
     }
@@ -427,7 +447,7 @@ proptest! {
         }
         let ini = Ini::parse(&text).unwrap();
         prop_assert_eq!(ini.sections.len(), sections.len());
-        for ((_, found), options) in ini.sections.iter().zip(&sections) {
+        for (found, options) in ini.sections.iter().zip(&sections) {
             prop_assert_eq!(found.len(), options.len());
             for (o, (key, _, value, more)) in options.iter().enumerate() {
                 let mut want = value.trim_end().to_owned();
@@ -478,7 +498,7 @@ proptest! {
         let unpacked = |data: &[u8]| {
             let _ = std::fs::remove_dir_all(dir.0.join("in"));
             let archive = dir.file("in/package.zip", data);
-            let result = unpack(&archive, &files, &package, "P");
+            let result = unpack(&archive, &files, &package);
             let mut outside = files_in(&dir.0);
             outside.retain(|f| *f != archive && !f.starts_with(&files));
             (result, outside.len())
@@ -522,18 +542,18 @@ proptest! {
         let outside = ["a/b/keep.fx", "a/keep.fx", "keep.fx"].map(|f| dir.file(f, "x"));
         std::fs::create_dir_all(&root).unwrap();
         let path = |f: Vec<&str>| [&f[..], &["keep.fx"]].concat().join("/");
-        let index: Map<String, Value> = index
+        let index: super::Index = index
             .into_iter()
             .map(|(id, files)| (id, files.into_iter().map(path).collect()))
             .collect();
         save_index(&root, &index).unwrap();
         prop_assert_eq!(&load_index(&root), &index);
         for id in index.keys() {
-            remove(&root, &json!(id)).unwrap();
+            remove(&root, id).unwrap();
         }
         prop_assert!(installed(&root).is_empty() && outside.iter().all(|f| f.is_file()));
         // damaged, with no good copy: no packages, the file left for later
-        let whole = Value::Object(index).to_string().into_bytes();
+        let whole = json!(index).to_string().into_bytes();
         let one_bad = json!({"good": ["Shaders/a.fx"], "bad": [[bad]]}).to_string();
         for data in [&whole[..cut.index(whole.len())], one_bad.as_bytes()] {
             let path = dir.file("other/index.json", data);

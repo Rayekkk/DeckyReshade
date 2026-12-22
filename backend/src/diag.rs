@@ -2,22 +2,22 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! What the panel shows when something does not work: ReShade's own log per game, the plugin's log, and a report
-//! (reshade_diag.py).
+//! What the panel shows when something does not work: ReShade's own log per game, the plugin's log, and a report.
 //!
 //! ReShade writes ReShade.log next to its DLL on every start ("| ERROR |" lines name failed effects, a missing
 //! compiler, an unsupported API). Its absence after a session means ReShade never loaded, which is a wrong
 //! executable, API or Wine setting rather than a ReShade problem.
 
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::install::{LOG, mtime};
-use crate::values;
+use crate::paths::path;
 
 const MAX_READ: u64 = 2 << 20;
 static VERSION: LazyLock<Regex> =
@@ -41,15 +41,34 @@ pub fn tail(path: &Path, lines: usize) -> String {
         return String::new();
     };
     let text = String::from_utf8_lossy(&data);
-    let all = values::splitlines(&text);
+    let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
-/// Summary of a game's ReShade.log: {found, modified (epoch s), version, errors: [last few], warnings: count,
-/// autohdr: "on" | "off" | "no_hdr" | ""}. The version is on the first line; errors and warnings come from the last
-/// MAX_READ bytes.
-pub fn reshade_log(folder: &str) -> Value {
-    let path = Path::new(folder).join(LOG);
+/// Summary of a game's ReShade.log.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReshadeLog {
+    /// epoch s; None: there is no log
+    pub modified: Option<f64>,
+    pub version: String,
+    /// the last few
+    pub errors: Vec<String>,
+    pub warnings: u64,
+    /// "on", "off", "no_hdr", or "" when the add-on said nothing
+    pub autohdr: &'static str,
+}
+
+impl ReshadeLog {
+    pub fn view(&self) -> Value {
+        let modified = self.modified.map_or(json!(0), |at| json!(at));
+        json!({"found": self.modified.is_some(), "modified": modified, "version": self.version,
+               "errors": self.errors, "warnings": self.warnings, "autohdr": self.autohdr})
+    }
+}
+
+/// The version is on the first line; errors and warnings come from the last MAX_READ bytes.
+pub fn reshade_log(folder: &str) -> ReshadeLog {
+    let path = path(folder).join(LOG);
     let read = || -> std::io::Result<(f64, String, Vec<u8>, u64)> {
         let modified = mtime(&path).ok_or_else(|| std::io::Error::other("no file"))?;
         let mut f = std::fs::File::open(&path)?;
@@ -67,7 +86,7 @@ pub fn reshade_log(folder: &str) -> Value {
         ))
     };
     let Ok((modified, first, mut last, size)) = read() else {
-        return json!({"found": false, "modified": 0, "version": "", "errors": [], "warnings": 0, "autohdr": ""});
+        return ReshadeLog::default();
     };
     if size > MAX_READ {
         // the first line read is cut in half
@@ -75,14 +94,11 @@ pub fn reshade_log(folder: &str) -> Value {
             last.drain(..=at);
         }
     }
-    let version = values::splitlines(&first)
-        .iter()
-        .find_map(|l| VERSION.captures(l).map(|m| m[1].to_owned()))
-        .unwrap_or_default();
+    let version = VERSION.captures(&first).map(|m| m[1].to_owned());
     let (mut errors, mut warnings, mut autohdr): (Vec<String>, u64, &str) = (vec![], 0, "");
     let text = String::from_utf8_lossy(&last);
-    for line in values::splitlines(&text) {
-        let parts: Vec<&str> = line.splitn(3, '|').map(values::strip).collect();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.splitn(3, '|').map(str::trim).collect();
         if parts.len() < 3 {
             continue;
         }
@@ -102,9 +118,14 @@ pub fn reshade_log(folder: &str) -> Value {
             warnings += 1;
         }
     }
-    let errors = &errors[errors.len().saturating_sub(5)..];
-    json!({"found": true, "modified": modified, "version": version, "errors": errors, "warnings": warnings,
-           "autohdr": autohdr})
+    errors.drain(..errors.len().saturating_sub(5));
+    ReshadeLog {
+        modified: Some(modified),
+        version: version.unwrap_or_default(),
+        errors,
+        warnings,
+        autohdr,
+    }
 }
 
 /// The plugin's own log file: the one Decky Loader opened (through the shim), else the newest in the log folder.
@@ -137,25 +158,50 @@ pub fn os_release(path: &Path) -> String {
     let Ok(data) = std::fs::read(path) else {
         return "unknown".into();
     };
-    let mut values = Map::new();
-    for line in values::lines(&data) {
-        if let Some((k, v)) = values::strip(&line).split_once('=') {
-            values.insert(k.to_owned(), json!(v));
-        }
-    }
-    let parts: Vec<&str> = ["NAME", "VERSION_ID", "BUILD_ID"]
-        .iter()
-        .map(|k| {
-            values
-                .get(*k)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim_matches('"')
-        })
+    let text = String::from_utf8_lossy(&data);
+    let values: HashMap<&str, &str> = text
+        .lines()
+        .filter_map(|line| line.trim().split_once('='))
         .collect();
-    match values::strip(&parts.join(" ")) {
+    let parts = ["NAME", "VERSION_ID", "BUILD_ID"]
+        .map(|key| values.get(key).unwrap_or(&"").trim_matches('"'));
+    match parts.join(" ").trim() {
         "" => "unknown".into(),
         text => text.to_owned(),
+    }
+}
+
+/// A value as reports have always shown it: True, None, ['a', 'b'], {'key': 1.5}; a text alone is without quotes.
+pub fn shown(value: &Value) -> String {
+    let inside = |value: &Value| match value {
+        Value::String(text) => quoted(text),
+        other => shown(other),
+    };
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => text.clone(),
+        Value::Array(items) => {
+            let items: Vec<String> = items.iter().map(inside).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Value::Object(map) => {
+            let items = map
+                .iter()
+                .map(|(k, v)| format!("{}: {}", quoted(k), inside(v)));
+            format!("{{{}}}", items.collect::<Vec<_>>().join(", "))
+        }
+    }
+}
+
+/// In single quotes, or in double ones when it holds a single quote only.
+pub fn quoted(text: &str) -> String {
+    let text = text.replace('\\', "\\\\").replace('\t', "\\t");
+    match (text.contains('\''), text.contains('"')) {
+        (true, false) => format!("\"{text}\""),
+        _ => format!("'{}'", text.replace('\'', "\\'")),
     }
 }
 
@@ -163,7 +209,7 @@ pub fn os_release(path: &Path) -> String {
 pub type GameReport<'a> = (String, Vec<(&'a str, Value)>, String);
 
 /// A plain-text report to attach to a bug report. header: [(label, value)]; games: [(title, [(key, value)],
-/// ReShade.log tail)]; plugin_log: its tail; now: the local time as "%Y-%m-%d %H:%M:%S".
+/// ReShade.log tail)]; plugin_log: its tail; now: the local time as 2026-01-31 12:00:00.
 pub fn report(
     now: &str,
     header: &[(&str, String)],
@@ -179,11 +225,7 @@ pub fn report(
     for (title, details, log) in games {
         out.push(String::new());
         out.push(format!("== {title}"));
-        out.extend(
-            details
-                .iter()
-                .map(|(k, v)| format!("{k}: {}", values::str_of(v))),
-        );
+        out.extend(details.iter().map(|(k, v)| format!("{k}: {}", shown(v))));
         out.push("-- ReShade.log (end)".into());
         out.push(if log.is_empty() {
             "(none)".into()
@@ -210,7 +252,7 @@ pub fn log(level: dk::plugin::Level, message: &str) {
     dk::plugin::log(level, &without_home(message, &home.to_string_lossy()));
 }
 
-/// The home folder as ~, also as Wine writes it (Z:\home\name) and as `repr` escapes that: it holds the account's name.
+/// The home folder as ~, also as Wine writes it (Z:\home\name) and as a list escapes that: it holds the account's name.
 pub fn without_home(text: &str, home: &str) -> String {
     let home = home.trim_end_matches('/');
     if home.is_empty() {
@@ -249,18 +291,35 @@ mod tests {
     }
 
     #[test]
-    fn a_log_reads_as_in_python() {
+    fn a_report_shows_values_as_it_always_has() {
+        for (value, want) in [
+            (json!(null), "None"),
+            (json!("a"), "a"),
+            (json!([1, "a", 2.5, true]), "[1, 'a', 2.5, True]"),
+            (json!({"a": 1.0, "b": null}), "{'a': 1.0, 'b': None}"),
+            (
+                json!([r"Z:\a", "it's", "\"it's\""]),
+                r#"['Z:\\a', "it's", '"it\'s"']"#,
+            ),
+            (json!(1766400000.25), "1766400000.25"),
+        ] {
+            assert_eq!(shown(&value), want);
+        }
+    }
+
+    #[test]
+    fn a_log_tells_its_version_errors_and_hdr() {
         let dir = std::env::temp_dir().join(format!("reshade-diag-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let folder = dir.to_string_lossy().into_owned();
-        assert_eq!(reshade_log(&folder)["found"], json!(false));
+        assert_eq!(reshade_log(&folder).view()["found"], json!(false));
         std::fs::write(
             dir.join(LOG),
             "11:00:00:000 [1] | INFO  | Initializing crosire's ReShade version '6.8.0' (64-bit) ...\n\
              x | ERROR | a\nx | ERROR | a\nx | WARN | w\nx | INFO | [AutoHDR] no HDR support\nshort | line\n",
         )
         .unwrap();
-        let log = reshade_log(&folder);
+        let log = reshade_log(&folder).view();
         assert_eq!(log["version"], "6.8.0");
         assert_eq!(log["errors"], json!(["a"]));
         assert_eq!(
@@ -318,7 +377,7 @@ mod tests {
             let dir = Scratch::new("log");
             let folder = dir.0.to_string_lossy().into_owned();
             dir.file(LOG, &text);
-            let log = reshade_log(&folder);
+            let log = reshade_log(&folder).view();
             prop_assert_eq!(&log["version"], &version);
             prop_assert_eq!(&log["errors"], &json!(errors[errors.len().saturating_sub(5)..]));
             let warnings = lines.iter().filter(|l| l.0.0 == "WARN").count();
@@ -333,7 +392,7 @@ mod tests {
             prop_assert_eq!(&log["autohdr"], autohdr);
             for data in [&text.as_bytes()[..cut.index(text.len())], &bytes] {
                 let path = dir.file(LOG, data);
-                prop_assert_eq!(&reshade_log(&folder)["found"], true);
+                prop_assert!(reshade_log(&folder).modified.is_some());
                 prop_assert!(tail(&path, 3).split('\n').count() <= 3);
             }
         }
@@ -370,7 +429,7 @@ mod tests {
         );
         let dir = Scratch::new("huge-log");
         dir.file(LOG, text);
-        let log = reshade_log(&dir.0.to_string_lossy());
+        let log = reshade_log(&dir.0.to_string_lossy()).view();
         assert_eq!(log["version"], "6.8.0");
         assert_eq!(log["errors"], json!(["last"]));
         assert!(log["warnings"].as_u64().unwrap() <= many as u64);
@@ -387,7 +446,7 @@ mod tests {
         // the same bytes are read each time; with "12:00 " in front of them their first line is half of one
         for (before, errors) in [("", json!(["first"])), ("12:00 ", json!([]))] {
             dir.file(LOG, format!("{before}{text}"));
-            let log = reshade_log(&dir.0.to_string_lossy());
+            let log = reshade_log(&dir.0.to_string_lossy()).view();
             assert_eq!(log["errors"], errors, "{before:?}");
             assert_eq!(log["warnings"], json!(many), "{before:?}");
         }

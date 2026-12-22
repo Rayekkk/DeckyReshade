@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Seconds east of UTC, from `date +%z` (as drl-plugin's log stamps).
+/// Seconds east of UTC, from `date +%z`.
 /// shortcut: no time zone database, so a change of summer time during a run is not seen; enough for a report's name
 fn utc_offset() -> i64 {
     let out = std::process::Command::new("date").arg("+%z").output();
@@ -38,136 +38,65 @@ fn local_stamps() -> (String, String) {
 
 impl Reshade {
     /// The end of the plugin's log and, for a game, of its ReShade.log: beside ReShade when set up, else beside exe.
-    pub async fn get_logs(&self, appid: &Value, exe: &Value) -> Result<Value, Error> {
-        let key = self.manifest.borrow().key(appid)?;
-        let mut folder = String::new();
-        if let Some(key) = key {
-            folder = self
-                .manifest
-                .borrow()
-                .entry(&key)
-                .and_then(|e| e.get("target_dir"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
-        } else if let Some(game) = self.game(appid)
-            && values::truthy(exe)
-        {
-            let Value::String(exe) = exe else {
-                return Err(Error::new(
-                    "TypeError",
-                    format!(
-                        "expected str, bytes or os.PathLike object, not {}",
-                        values::type_name(exe)
-                    ),
-                ));
-            };
-            let install_dir = real(&game.install_dir);
-            let path = real(&install::join(&install_dir, exe));
-            if path.starts_with(&format!("{install_dir}/")) {
-                folder = install::dirname(&path);
+    pub async fn get_logs(self: Rc<Self>, (appid, exe): (u64, String)) -> Result<Value, Error> {
+        let set_up = self.manifest.borrow().entries.get(&appid).cloned();
+        let folder = match (set_up, self.game(appid)) {
+            (Some(entry), _) => Some(entry.target_dir),
+            (None, Some(game)) if !exe.is_empty() => {
+                let file = inside(&game, &exe);
+                file.map(|file| install::dirname(&file))
             }
-        }
-        let (plugin, game_log) = tokio::task::spawn_blocking(move || {
-            let plugin = diag::tail(&diag::plugin_log_path(), 300);
-            let game_log = match folder.is_empty() {
-                true => String::new(),
-                false => diag::tail(&Path::new(&folder).join(install::LOG), 200),
-            };
-            (plugin, game_log)
+            _ => None,
+        };
+        let (plugin, reshade) = dk::blocking(move || {
+            let log = folder.map(|folder| paths::path(&folder).join(install::LOG));
+            Ok((
+                diag::tail(&diag::plugin_log_path(), 300),
+                log.map_or(String::new(), |log| diag::tail(&log, 200)),
+            ))
         })
-        .await
-        .map_err(|e| Error::new("PanicException", e.to_string()))?;
-        Ok(with(
-            ok(None),
-            &pairs([("plugin", json!(plugin)), ("reshade", json!(game_log))]),
-        ))
+        .await?;
+        Ok(json!({"ok": true, "plugin": plugin, "reshade": reshade}))
     }
 
-    pub async fn report(&self) -> Result<PathBuf, Error> {
-        let (header, entries, home) = {
+    async fn report(&self) -> Result<PathBuf, Error> {
+        let header = {
             let release = self.release.borrow();
-            let get = |k: &str| release.get(k).cloned().unwrap_or(Value::Null);
             let packages = shaders::installed(&self.shaders_root());
-            let header = [
+            let or_none = |text: Option<String>| text.unwrap_or_else(|| "None".into());
+            let ready = self.autohdr_ready(&packages);
+            [
                 ("Plugin", self.version.clone()),
                 ("System", diag::os_release(Path::new("/etc/os-release"))),
-                (
-                    "Settings",
-                    values::str_of(&Value::Object(self.settings.borrow().clone())),
-                ),
+                ("Settings", diag::shown(&self.settings.borrow().view())),
                 (
                     "ReShade",
                     format!(
                         "{} addon={} latest={} check_error={}",
-                        self.installed().unwrap_or_else(|| "None".into()),
-                        values::str_of(&get("addon")),
-                        values::str_of(&get("latest")),
-                        values::repr(&release.get("check_error").cloned().unwrap_or(json!("")))
+                        or_none(self.installed()),
+                        diag::shown(&json!(release.addon)),
+                        or_none(release.latest.clone()),
+                        diag::quoted(release.check_error.as_deref().unwrap_or(""))
                     ),
                 ),
-                (
-                    "AutoHDR files",
-                    if self.autohdr_ready(&packages) {
-                        "True"
-                    } else {
-                        "False"
-                    }
-                    .into(),
-                ),
+                ("AutoHDR files", diag::shown(&json!(ready))),
                 (
                     "Shader packages",
-                    if packages.is_empty() {
-                        "none".into()
-                    } else {
-                        packages.join(", ")
+                    match packages.is_empty() {
+                        true => "none".into(),
+                        false => packages.join(", "),
                     },
                 ),
                 ("Library", format!("{} games", self.games.borrow().len())),
-            ];
-            let entries: Vec<(String, Value)> = self
-                .manifest
-                .borrow()
-                .entries
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            (header, entries, self.paths.home.clone())
+            ]
         };
+        let entries = self.manifest.borrow().entries.clone();
+        let home = self.paths.home.clone();
         dk::blocking(move || {
-            let mut games = vec![];
-            for (appid, e) in &entries {
-                let get = |k: &str, default: Value| e.get(k).cloned().unwrap_or(default);
-                let target = e["target_dir"].as_str().unwrap_or("").to_owned();
-                let mut files: Vec<String> = e
-                    .get("files")
-                    .and_then(Value::as_object)
-                    .map(|f| f.keys().cloned().collect())
-                    .unwrap_or_default();
-                files.sort();
-                let details = vec![
-                    ("appid", serde_json::from_str(appid).unwrap_or(json!(appid))),
-                    ("folder", e["target_dir"].clone()),
-                    ("exe", e["exe"].clone()),
-                    ("bits", e["bits"].clone()),
-                    ("api", e["api"].clone()),
-                    ("autohdr", get("autohdr", json!(false))),
-                    ("renodx", get("renodx", json!(""))),
-                    ("files", json!(files)),
-                    ("wine setting", get("wine", Value::Null)),
-                    ("missed sessions", get("missed", json!(0))),
-                    ("log", diag::reshade_log(&target)),
-                ];
-                let tail = diag::tail(&Path::new(&target).join(install::LOG), 80);
-                games.push((values::str_of(&e["name"]), details, tail));
-            }
+            let games: Vec<diag::GameReport> = entries.iter().map(of_game).collect();
             let (stamp, now) = local_stamps();
-            let text = diag::report(
-                &now,
-                &header,
-                &games,
-                &diag::tail(&diag::plugin_log_path(), 400),
-            );
+            let plugin_log = diag::tail(&diag::plugin_log_path(), 400);
+            let text = diag::report(&now, &header, &games, &plugin_log);
             // a report is shared: no account name in its paths
             let text = diag::without_home(&text, &home.to_string_lossy());
             let path =
@@ -183,7 +112,7 @@ impl Reshade {
     }
 
     /// A text report in the Downloads folder, for a bug report.
-    pub async fn save_report(&self) -> Result<Value, Error> {
+    pub async fn save_report(self: Rc<Self>, (): ()) -> Result<Value, Error> {
         let saved = {
             let _lock = self.lock.lock().await; // the manifest is not read while a game is being changed
             self.report().await
@@ -191,19 +120,39 @@ impl Reshade {
         match saved {
             Ok(path) => {
                 info!("report saved to Downloads");
-                Ok(with(
-                    ok(None),
-                    &pairs([("path", json!(path.to_string_lossy()))]),
-                ))
+                Ok(json!({"ok": true, "path": path.to_string_lossy()}))
             }
             Err(e) if e.is_os() => {
                 error!("report failed: {e}");
-                Ok(fail(
-                    format!("The report could not be saved ({}).", e.shown()),
-                    None,
-                ))
+                let why = format!("The report could not be saved ({}).", e.shown());
+                Err(Error::refusal(why))
             }
             Err(e) => Err(e),
         }
     }
+}
+
+/// What a report says about one game set up.
+fn of_game((appid, entry): (&u64, &Entry)) -> diag::GameReport<'static> {
+    let mut files: Vec<&String> = entry.files.keys().collect();
+    files.sort();
+    let wine = entry.wine.as_ref();
+    let wine = wine.map(|w| json!({"prefix": w.prefix, "exe": w.exe, "dll": w.dll}));
+    let shown = paths::shown;
+    let files: Vec<String> = files.into_iter().map(|name| shown(name)).collect();
+    let details = vec![
+        ("appid", json!(appid)),
+        ("folder", json!(shown(&entry.target_dir))),
+        ("exe", json!(shown(&entry.exe))),
+        ("bits", json!(entry.bits)),
+        ("api", json!(entry.api)),
+        ("autohdr", json!(entry.choices.autohdr)),
+        ("renodx", json!(entry.choices.renodx)),
+        ("files", json!(files)),
+        ("wine setting", json!(wine)),
+        ("missed sessions", json!(entry.missed.unwrap_or(0))),
+        ("log", diag::reshade_log(&entry.target_dir).view()),
+    ];
+    let log = paths::path(&entry.target_dir).join(install::LOG);
+    (entry.name.clone(), details, diag::tail(&log, 80))
 }

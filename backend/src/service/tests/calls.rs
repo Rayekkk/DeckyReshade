@@ -6,12 +6,12 @@ use crate::plugin;
 use dk::steam::fake::FakeSteam;
 use games::tests::pe;
 
-struct Rig {
-    reshade: Rc<Reshade>,
-    steam: FakeSteam,
+pub struct Rig {
+    pub reshade: Rc<Reshade>,
+    pub steam: FakeSteam,
     /// the folder of the one game (10, "Game")
-    game: PathBuf,
-    dir: PathBuf,
+    pub game: PathBuf,
+    pub dir: PathBuf,
 }
 
 impl Drop for Rig {
@@ -21,7 +21,7 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let (dir, mut reshade) = with_addon_build(name);
         let steam = FakeSteam::new();
         let game = steam.app(&steam.root, 10, "Game", "Game");
@@ -34,7 +34,7 @@ impl Rig {
             game,
             dir,
         };
-        assert_eq!(rig.run(rig.reshade.scan_games())["ok"], true);
+        assert_eq!(rig.run(rig.reshade.clone().scan_games(()))["ok"], true);
         rig
     }
 
@@ -47,7 +47,7 @@ impl Rig {
     }
 
     /// What the panel gets for a call of the started plugin.
-    fn call(&self, method: &str, args: Value) -> Value {
+    pub fn call(&self, method: &str, args: Value) -> Value {
         let ready = dk::rpc::Ready::new();
         ready.set();
         let args = args.as_array().unwrap().clone();
@@ -67,32 +67,28 @@ impl Rig {
         renodx: &str,
         replace: bool,
     ) -> Value {
-        self.run(self.reshade.enable_game(
-            &json!(10),
-            &json!(exe),
-            &json!(api),
-            &json!(autohdr),
-            &json!(renodx),
-            replace,
-        ))
+        self.call(
+            "enable_game",
+            json!([10, exe, api, autohdr, renodx, replace]),
+        )
     }
 
     fn disable(&self) -> Value {
-        self.run(self.reshade.disable_game(&json!(10)))
+        self.call("disable_game", json!([10]))
     }
 
     fn page(&self) -> Value {
-        self.run(self.reshade.get_game(&json!(10), &json!(""), &json!("")))
+        self.call("get_game", json!([10]))
     }
 
     /// One session of the game; `log`: what ReShade wrote in it.
     fn session(&self, log: Option<&str>) -> Value {
         let _ = std::fs::remove_file(self.game.join(install::LOG));
-        self.reshade.session_started(&json!(10)).unwrap();
+        self.call("session_started", json!([10]));
         if let Some(log) = log {
             std::fs::write(self.game.join(install::LOG), log).unwrap();
         }
-        self.run(self.reshade.session_ended(&json!(10)))
+        self.call("session_ended", json!([10]))
     }
 
     fn files(&self) -> Vec<(String, Vec<u8>)> {
@@ -137,7 +133,7 @@ fn a_game_is_turned_on_and_off() {
     let path = format!("Z:{}\\Shaders\\**\r\n", shaders.replace('/', "\\"));
     assert!(ini.contains(&path), "{ini}");
     assert_eq!(rig.page()["enabled"], true);
-    let enabled = &rig.reshade.state().unwrap()["enabled"];
+    let enabled = &rig.reshade.state()["enabled"];
     assert_eq!(
         (&enabled[0]["appid"], &enabled[0]["api"]),
         (&json!(10), &json!("dxgi"))
@@ -152,7 +148,7 @@ fn a_game_is_turned_on_and_off() {
     let mut after = rig.files();
     after.retain(|(n, _)| n != "ReShade.ini"); // the user's settings stay
     assert_eq!(after, before);
-    assert_eq!(rig.reshade.state().unwrap()["enabled"], json!([]));
+    assert_eq!(rig.reshade.state()["enabled"], json!([]));
 }
 
 #[test]
@@ -202,14 +198,13 @@ fn the_panel_replaces_another_reshade_only_with_a_plain_true() {
         args.as_array_mut().unwrap().extend(replace);
         rig.call("enable_game", args)
     };
-    for replace in [
-        None,
-        Some(json!(false)),
-        Some(Value::Null),
-        Some(json!(1)),
-        Some(json!("true")),
-    ] {
+    for replace in [None, Some(json!(false))] {
         refused(&enable(replace.clone()), "did not put there");
+        assert_eq!(rig.files(), before, "{replace:?}");
+    }
+    // of another kind: not run at all
+    for replace in [Value::Null, json!(1), json!("true")] {
+        refused(&enable(Some(replace.clone())), dk::rpc::UNEXPECTED);
         assert_eq!(rig.files(), before, "{replace:?}");
     }
     let answer = enable(Some(json!(true)));
@@ -379,11 +374,14 @@ fn a_refused_turn_on_says_why_and_touches_nothing() {
     rig.steam.file(&outside, &pe(64, &[]));
     std::os::unix::fs::symlink(&outside, rig.game.join("link.exe")).unwrap();
     rig.steam.file(&rig.game.join("text.exe"), b"not a program");
-    *rig.reshade.renodx.borrow_mut() = object(json!({"mods": [
+    let saved = json!({"mods": [
         {"name": "Link only", "files": {}},
         {"name": "Unreal", "files": {"64": "https://mqhaji.github.io/renodx/a.addon64"},
          "engine_ini": {"SystemSettings": {"r.AllowHDR": "1"}}},
-    ]}));
+    ]});
+    rig.steam
+        .file(&rig.reshade.renodx_path(), saved.to_string().as_bytes());
+    *rig.reshade.renodx.borrow_mut() = RenodxList::load(&rig.reshade.renodx_path());
     let before = rig.files();
     let game = "game.exe";
     for (exe, api, hdr, renodx, why) in [
@@ -419,10 +417,7 @@ fn a_refused_turn_on_says_why_and_touches_nothing() {
     // the standard build
     let root = rig.reshade.reshade_root();
     std::fs::rename(root.join("6.5.1-addon"), root.join("6.5.1")).unwrap();
-    rig.reshade
-        .release
-        .borrow_mut()
-        .insert("addon".into(), json!(false));
+    rig.reshade.release.borrow_mut().addon = Some(false);
     refused(
         &rig.enable(game, "dxgi", true, ""),
         "AutoHDR needs the add-on build",
@@ -473,10 +468,7 @@ fn an_opengl_game_gets_a_wine_setting_only_while_it_is_closed() {
     assert_eq!(rig.disable()["ok"], true);
     assert_eq!(now().1, before.1);
     // with launch options Wine is the user's
-    rig.reshade
-        .settings
-        .borrow_mut()
-        .insert("use_launch_options".into(), json!(true));
+    rig.reshade.settings.borrow_mut().use_launch_options = true;
     assert_eq!(rig.enable("game.exe", "opengl32", false, "")["ok"], true);
     assert_eq!(now().1, before.1);
 }
@@ -501,7 +493,7 @@ fn reshade_missing_twice_in_a_row_is_worth_a_warning() {
     );
     assert!(warning.contains("Use launch options"), "{warning}");
     // an end without a start (the plugin was restarted meanwhile) proves nothing
-    let ended = rig.run(rig.reshade.session_ended(&json!(10)));
+    let ended = rig.call("session_ended", json!([10]));
     assert_eq!(
         (&ended["managed"], ended.get("loaded")),
         (&json!(true), None)
@@ -516,7 +508,9 @@ fn autohdr_left_in_sdr_is_said_once() {
     ] {
         let rig = Rig::new("hdr-session");
         rig.enable("game.exe", "dxgi", false, "");
-        rig.reshade.manifest.borrow_mut().entries["10"]["autohdr"] = json!(true);
+        rig.reshade.manifest.borrow_mut().entries[&10]
+            .choices
+            .autohdr = true;
         let log = format!("x | INFO | {line}\n");
         let first = rig.session(Some(&log));
         assert_eq!(first["loaded"], true);
@@ -529,7 +523,7 @@ fn autohdr_left_in_sdr_is_said_once() {
 fn downloaded_files_stay_while_a_game_uses_them() {
     let rig = Rig::new("remove");
     rig.enable("game.exe", "dxgi", false, "");
-    let remove = || rig.run(rig.reshade.job("Removing…", false, Work::RemoveData));
+    let remove = || rig.call("remove_data", json!([]));
     let answer = remove();
     refused(&answer, "Turn ReShade off in all games first");
     let state = &answer["state"];
@@ -548,15 +542,15 @@ fn a_switch_that_cannot_download_puts_the_setting_back() {
     let rig = Rig::new("switch-fails");
     rig.enable("game.exe", "dxgi", false, "");
     let before = rig.files();
-    let version = |v: &str| rig.run(rig.reshade.set_version(&json!(v)));
-    let setting = |k: &str, v: bool| rig.run(rig.reshade.set_setting(&json!(k), &json!(v)));
+    let version = |v: &str| rig.call("set_version", json!([v]));
+    let setting = |k: &str, v: bool| rig.call("set_setting", json!([k, v]));
     refused(&version("6.4.1"), "could not be downloaded");
     refused(&setting("addon", false), "could not be downloaded");
     refused(&version("1.0.0"), "not offered");
     refused(&setting("x", true), "Unknown setting");
-    let saved = Value::Object(load_settings(&rig.reshade.settings_path()));
-    assert_eq!(saved, Value::Object(default_settings()));
-    assert_eq!(rig.reshade.state().unwrap()["settings"], saved);
+    let saved = Settings::load(&rig.reshade.settings_path()).view();
+    assert_eq!(saved, Settings::default().view());
+    assert_eq!(rig.reshade.state()["settings"], saved);
     assert_eq!(rig.reshade.installed().as_deref(), Some("6.5.1"));
     assert_eq!(rig.files(), before);
     rig.reshade.unload();
@@ -581,10 +575,10 @@ fn a_start_clears_cut_downloads_and_trusts_no_saved_link() {
     let saved = json!({"mods": [{"name": "A", "files": files}]});
     rig.steam
         .file(&data.join("renodx.json"), saved.to_string().as_bytes());
-    rig.reshade.start().unwrap();
+    rig.reshade.start();
     assert_eq!(cut.map(|name| data.join(name).exists()), [false; 3]);
     assert!(data.join("renodx/a.addon64").exists());
-    let mods = rig.reshade.renodx.borrow()["mods"].clone();
+    let mods = json!(rig.reshade.renodx.borrow().mods);
     assert_eq!(mods[0]["files"], json!({"64": good}));
 }
 
@@ -596,12 +590,11 @@ fn with_a_damaged_list_of_games_nothing_is_changed() {
     rig.steam
         .file(&path, br#"{"10": {"name": "Game", "target_dir": "/x"}}"#);
     *rig.reshade.manifest.borrow_mut() = Manifest::open(path);
-    rig.reshade.start().unwrap();
+    rig.reshade.start();
     let before = rig.files();
     refused(&rig.enable("game.exe", "dxgi", false, ""), "is damaged");
     refused(&rig.disable(), "is damaged");
-    let remove = rig.reshade.job("Removing…", false, Work::RemoveData);
-    refused(&rig.run(remove), "is damaged");
+    refused(&rig.call("remove_data", json!([])), "is damaged");
     assert!(rig.reshade.reshade_root().join("6.5.1-addon").is_dir());
     assert_eq!(rig.files(), before);
 }
@@ -616,13 +609,13 @@ fn logs_come_only_from_the_game_and_a_report_names_no_account() {
     rig.steam
         .file(&rig.game.join(install::LOG), text.as_bytes());
     let log = |exe: &str| {
-        let answer = rig.run(rig.reshade.get_logs(&json!(10), &json!(exe)));
+        let answer = rig.call("get_logs", json!([10, exe]));
         answer["reshade"].as_str().unwrap().to_owned()
     };
     assert_eq!(log("game.exe"), text);
     assert_eq!(log("../../../../../../x.exe"), "");
     rig.enable("game.exe", "dxgi", false, "");
-    let saved = rig.run(rig.reshade.save_report());
+    let saved = rig.call("save_report", json!([]));
     let path = saved["path"].as_str().unwrap();
     assert!(path.starts_with(&format!("{home}/")), "{saved}");
     let report = std::fs::read_to_string(path).unwrap();
@@ -674,8 +667,8 @@ fn the_plugin_log_names_no_account() {
     let shaders = rig.reshade.shaders_root();
     let _ = std::fs::remove_dir_all(&shaders);
     rig.steam.file(&shaders, b"a file");
-    rig.reshade.start().unwrap();
-    let answer = rig.run(rig.reshade.get_logs(&json!(10), &json!("")));
+    rig.reshade.start();
+    let answer = rig.call("get_logs", json!([10]));
     let log = answer["plugin"].as_str().unwrap();
     let shown = |path: &Path| path.to_string_lossy().replace(&home, "~");
     for path in [&prefix, &shaders] {

@@ -18,7 +18,10 @@ publish = false
 
 [dependencies]
 deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", branch = "next", version = "=0.5.0", features = ["update"] }
+# the order of games and files, as in manifest.json (what serde_json's Map is made of)
+indexmap = { version = "2", features = ["serde"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
 # RenoDX's name matching: Python's unicodedata.normalize("NFKD")

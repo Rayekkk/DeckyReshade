@@ -1,0 +1,53 @@
+{
+ "70": {
+  "name": "One",
+  "target_dir": "@/One/bin",
+  "files": {
+   "opengl32.dll": "a0e19df304476078242b41b99bb823312b21a85a2384352917dcf81089ebc1a2",
+   "d3dcompiler_47.dll": "36e4cece22d0dbd6ecbf86623dc41af6ea7f74dbfb9819fe7fb6096000867cbe",
+   "renodx-x.addon64": "0694a1dafbef9b6a4ea768744a294c870aae15e4a6dcfb7a3507e8f013e304de"
+  },
+  "exe": "bin/game.exe",
+  "api": "opengl32",
+  "bits": 64,
+  "wine": {
+   "prefix": "@/prefix",
+   "exe": "game.exe",
+   "dll": "opengl32"
+  },
+  "backups": {
+   "d3dcompiler_47.dll": "3d6dfc14940a46f5423f628d6106ab8fa8d9b853519ec572fbcb4a140c1d077d"
+  },
+  "engine_ini": {
+   "path": "@/cfg/Engine.ini",
+   "existed": true,
+   "mode": 420,
+   "sha256": "63a9e57806de4787da68c8f9b8afeb5c9b185e27ae2eb60f18bc590d21231854"
+  },
+  "enabled_at": "2026-12-22T03:03:04Z",
+  "autohdr": false,
+  "renodx": "Mod X",
+  "renodx_file": "renodx-x.addon64",
+  "missed": 1
+ },
+ "3000000071": {
+  "name": "Two",
+  "target_dir": "@/Two/bin",
+  "files": {
+   "dxgi.dll": "a0e19df304476078242b41b99bb823312b21a85a2384352917dcf81089ebc1a2",
+   "d3dcompiler_47.dll": "36e4cece22d0dbd6ecbf86623dc41af6ea7f74dbfb9819fe7fb6096000867cbe",
+   "AutoHDR.addon64": "bf340a7be18a594f63edd859f12a8a1b7af2053ca49a529d64dec586ae613f81",
+   "ReShadePreset.ini": "f565bd5cf8cc43f3c22d63dcd984b3618c8ba9ac0494d94a8302d01651f4c273"
+  },
+  "exe": "bin/game.exe",
+  "api": "dxgi",
+  "bits": 64,
+  "backups": {
+   "d3dcompiler_47.dll": "3d6dfc14940a46f5423f628d6106ab8fa8d9b853519ec572fbcb4a140c1d077d"
+  },
+  "enabled_at": "2026-12-22T03:03:04Z",
+  "autohdr": true,
+  "renodx": "",
+  "renodx_file": null
+ }
+}

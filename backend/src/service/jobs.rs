@@ -6,15 +6,15 @@
 
 use super::*;
 
-/// A long download as the one job the panel follows (`_job`'s work).
+/// What a job does.
 pub enum Work {
     SwitchBuild(String, bool),
     ApplyVersion,
     Setup(bool),
     Update,
     LoadPackages,
-    InstallPackage(Value),
-    RemovePackage(Value),
+    InstallPackage(Package),
+    RemovePackage(String),
     UpdateShaders,
     RemoveData,
 }
@@ -22,37 +22,46 @@ pub enum Work {
 impl Reshade {
     /// Run work as the one job the panel follows (state.job). A failure is answered and also kept in state.job.error
     /// (not when quiet: the startup auto-update).
-    pub async fn job(&self, label: &str, quiet: bool, work: Work) -> Result<Value, Error> {
+    pub async fn job(&self, label: &str, quiet: bool, work: Work) -> Value {
         if self.stopping.get() {
-            return Ok(fail("DeckyReshade is stopping.", Some(self.state()?)));
+            return fail("DeckyReshade is stopping.", Some(self.state()));
         }
-        let running = self.job.borrow().0.clone();
+        let running = self.job.borrow().task.clone();
         if !running.is_empty() {
-            return Ok(fail(
-                format!("Wait for “{running}” to finish."),
-                Some(self.state()?),
-            ));
+            let wait = format!("Wait for “{running}” to finish.");
+            return fail(wait, Some(self.state()));
         }
-        *self.job.borrow_mut() = (label.to_owned(), String::new());
+        *self.job.borrow_mut() = Job {
+            task: label.to_owned(),
+            error: String::new(),
+        };
         self.note.take();
         info!("job started: {label}");
         let result = {
             let _lock = self.lock.lock().await;
             self.run(work).await
         };
-        match result {
+        // any failure must end the job, or the panel would wait for it forever
+        let mut job = Job::default();
+        let failed = match result {
             Ok(()) => {
-                *self.job.borrow_mut() = (String::new(), self.note.take());
+                job.error = self.note.take();
                 info!("job done: {label}");
-                Ok(ok(Some(self.state()?)))
+                None
             }
-            // any failure must end the job, or the panel would wait for it forever
             Err(e) => {
                 log_failure(&format!("job failed: {label}"), &e);
-                let kept = if quiet { String::new() } else { message(&e) };
-                *self.job.borrow_mut() = (String::new(), kept);
-                Ok(fail(message(&e), Some(self.state()?)))
+                let message = message(&e).to_owned();
+                if !quiet {
+                    job.error = message.clone();
+                }
+                Some(message)
             }
+        };
+        *self.job.borrow_mut() = job;
+        match failed {
+            None => ok(Some(self.state())),
+            Some(message) => fail(message, Some(self.state())),
         }
     }
 
@@ -64,9 +73,7 @@ impl Reshade {
                 self.apply_version().await?;
                 if shaders::installed(&self.shaders_root()).is_empty() {
                     for package in self.ensure_packages().await? {
-                        if values::truthy(&package["default"])
-                            || values::truthy(&package["required"])
-                        {
+                        if package.default || package.required {
                             shaders::install(&self.shaders_root(), &package, &self.cancel).await?;
                         }
                     }
@@ -87,8 +94,7 @@ impl Reshade {
             }
             Work::UpdateShaders => {
                 for package in self.ensure_packages().await? {
-                    let id = package["id"].as_str().unwrap_or("").to_owned();
-                    if shaders::installed(&self.shaders_root()).contains(&id) {
+                    if shaders::installed(&self.shaders_root()).contains(&package.id) {
                         shaders::install(&self.shaders_root(), &package, &self.cancel).await?;
                     }
                 }
@@ -103,32 +109,21 @@ impl Reshade {
         let root = self.reshade_root();
         release::fetch(&root, version, addon, &self.cancel).await?;
         release::fetch_compilers(&root, &self.cancel).await?;
-        let (renodx_root, owned) = (self.renodx_root(), version.to_owned());
+        let build = Build {
+            version: version.to_owned(),
+            addon,
+            ..self.build()
+        };
         let done = self
             .change(move |m| {
-                Ok(install::refresh(m, |e| {
-                    let api = e.get("api").and_then(Value::as_str).unwrap_or("");
-                    let bits = e.get("bits").cloned().unwrap_or(Value::Null);
-                    let file = e
-                        .get("renodx_file")
-                        .filter(|f| values::truthy(f))
-                        .and_then(Value::as_str);
-                    sources(
-                        &root,
-                        &renodx_root,
-                        api,
-                        &bits,
-                        e.get("autohdr").is_some_and(values::truthy),
-                        file,
-                        (owned.clone(), addon),
-                    )
-                }))
+                let sources = |e: &Entry| build.sources(&e.api, e.bits, &e.choices);
+                Ok(install::refresh(m, sources))
             })
             .await?;
         {
             let mut release = self.release.borrow_mut();
-            release.insert("version".into(), json!(version));
-            release.insert("addon".into(), json!(addon));
+            release.version = Some(version.to_owned());
+            release.addon = Some(addon);
         }
         self.save_release()?;
         let kept = release::variant(version, addon);
@@ -141,38 +136,37 @@ impl Reshade {
         Ok(())
     }
 
-    /// Ask reshade.me for its version; None when it cannot be told (remembered for the panel).
-    pub async fn check(&self) -> Result<Option<String>, Error> {
-        match release::latest_version(&self.cancel).await {
-            Err(e) if e.name() == "ReleaseError" => {
-                warn!("version check: {}", e.message());
-                {
-                    let mut release = self.release.borrow_mut();
-                    release.insert("check_error".into(), json!(e.message()));
-                    release.insert("checked_at".into(), json!(now()));
+    /// Ask reshade.me for its version. That it cannot be told is remembered for the panel.
+    async fn check(&self) -> Result<(), Error> {
+        let latest = release::latest_version(&self.cancel).await;
+        {
+            let mut release = self.release.borrow_mut();
+            match latest {
+                Ok(latest) => {
+                    info!("version check: reshade.me offers {latest}");
+                    release.latest = Some(latest);
+                    release.check_error = Some(String::new());
                 }
-                self.save_release()?;
-                Ok(None)
-            }
-            Err(e) => Err(e),
-            Ok(latest) => {
-                info!("version check: reshade.me offers {latest}");
-                {
-                    let mut release = self.release.borrow_mut();
-                    release.insert("latest".into(), json!(latest));
-                    release.insert("check_error".into(), json!(""));
-                    release.insert("checked_at".into(), json!(now()));
+                Err(e) if e.is_refusal() => {
+                    warn!("version check: {}", e.message());
+                    release.check_error = Some(e.message().to_owned());
                 }
-                self.save_release()?;
-                Ok(Some(latest))
+                Err(e) => return Err(e),
             }
+            release.checked_at = Some(now());
         }
+        self.save_release()
+    }
+
+    pub async fn check_reshade(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        self.check().await?;
+        Ok(ok(Some(self.state())))
     }
 
     pub async fn target_version(&self) -> Result<String, Error> {
-        let version = self.setting("version");
+        let version = self.settings.borrow().version.clone();
         if version != "latest" {
-            return Ok(version.as_str().unwrap_or("").to_owned());
+            return Ok(version);
         }
         self.check().await?; // only tells the panel about a newer release; installed is always a version with known sums
         Ok(release::fallback().to_owned())
@@ -180,11 +174,11 @@ impl Reshade {
 
     pub async fn apply_version(&self) -> Result<(), Error> {
         let version = self.target_version().await?;
-        let addon = values::truthy(&self.setting("addon"));
+        let addon = self.settings.borrow().addon;
         self.switch_build(&version, addon).await
     }
 
-    pub async fn ensure_packages(&self) -> Result<Vec<Value>, Error> {
+    pub async fn ensure_packages(&self) -> Result<Vec<Package>, Error> {
         if let Some(packages) = self.packages.borrow().clone() {
             return Ok(packages);
         }
@@ -201,8 +195,8 @@ impl Reshade {
             .any(|p| p == AUTOHDR_PACKAGE)
         {
             let packages = self.ensure_packages().await?;
-            let Some(package) = packages.iter().find(|p| p["id"] == AUTOHDR_PACKAGE) else {
-                return Err(shaders::error(
+            let Some(package) = packages.iter().find(|p| p.id == AUTOHDR_PACKAGE) else {
+                return Err(Error::refusal(
                     "ReShade's package list no longer has AdvancedAutoHDR.",
                 ));
             };
@@ -214,85 +208,76 @@ impl Reshade {
     /// Move every game to the newest version with known sums; reshade.me is asked only so the panel can tell about a
     /// release that is not installable yet.
     pub async fn update(&self) -> Result<(), Error> {
-        if self.setting("version") != "latest" {
+        if self.settings.borrow().version != "latest" {
             return Ok(());
         }
         self.check().await?;
         let known = release::fallback();
-        if let Some(installed) = self.installed()
-            && release::version_tuple(&json!(known))? > release::version_tuple(&json!(installed))?
-        {
-            let addon = self
-                .release
-                .borrow()
-                .get("addon")
-                .is_some_and(values::truthy);
-            self.switch_build(known, addon).await?;
+        if newer(Some(known), self.installed().as_deref()) {
+            self.switch_build(known, self.addon_installed()).await?;
         }
         Ok(())
     }
 
-    pub async fn setup(
-        &self,
-        addon: &Value,
-        version: &Value,
-        autohdr: &Value,
-    ) -> Result<Value, Error> {
-        let chosen = version
-            .as_str()
-            .filter(|v| release::versions().contains(v))
-            .unwrap_or("latest");
-        let changes = pairs([
-            ("addon", json!(values::truthy(addon))),
-            ("version", json!(chosen)),
-        ]);
-        if let Err(e) = self.save_settings(changes).await {
-            if !e.is_os() {
-                return Err(e);
-            }
-            return self.settings_failed(&e);
-        }
-        info!(
-            "setup: addon={} version={} autohdr={}",
-            values::str_of(addon),
-            values::str_of(&self.setting("version")),
-            values::str_of(autohdr)
-        );
-        let with_hdr = values::truthy(autohdr) && values::truthy(addon);
-        self.job("Downloading ReShade…", false, Work::Setup(with_hdr))
-            .await
+    // ---- the panel's calls ---------------------------------------------------------------------------------------
+
+    pub async fn update_reshade(self: Rc<Self>, (quiet,): (bool,)) -> Result<Value, Error> {
+        let label = "Checking for a new ReShade…";
+        Ok(self.job(label, quiet, Work::Update).await)
     }
 
-    pub async fn set_package(&self, pid: &Value, on: &Value) -> Result<Value, Error> {
-        let package = self
-            .packages
-            .borrow()
-            .iter()
-            .flatten()
-            .find(|p| values::eq(&p["id"], pid))
-            .cloned();
-        let Some(package) = package else {
-            return Ok(fail(
-                "That shader package is not in the list any more.",
-                Some(self.state()?),
-            ));
-        };
-        let name = values::str_of(&package["name"]);
-        if values::truthy(on) {
-            return self
-                .job(
-                    &format!("Downloading {name}…"),
-                    false,
-                    Work::InstallPackage(package),
-                )
-                .await;
+    pub async fn load_packages(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        let label = "Loading the shader package list…";
+        Ok(self.job(label, false, Work::LoadPackages).await)
+    }
+
+    pub async fn update_shaders(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        let label = "Updating shaders…";
+        Ok(self.job(label, false, Work::UpdateShaders).await)
+    }
+
+    pub async fn remove_data(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        let label = "Removing downloaded files…";
+        Ok(self.job(label, false, Work::RemoveData).await)
+    }
+
+    pub async fn setup(
+        self: Rc<Self>,
+        (addon, version, autohdr): (bool, String, bool),
+    ) -> Result<Value, Error> {
+        let offered = release::versions().contains(&version.as_str());
+        let version = if offered { &version } else { "latest" };
+        let saved = self.save_settings(|settings| {
+            settings.addon = addon;
+            settings.version = version.to_owned();
+        });
+        if let Err(e) = saved.await {
+            return self.refused(e.message());
         }
-        self.job(
-            &format!("Removing {name}…"),
-            false,
-            Work::RemovePackage(pid.clone()),
-        )
-        .await
+        info!("setup: addon={addon} version={version} autohdr={autohdr}");
+        let work = Work::Setup(autohdr && addon);
+        Ok(self.job("Downloading ReShade…", false, work).await)
+    }
+
+    pub async fn set_package(self: Rc<Self>, (pid, on): (String, bool)) -> Result<Value, Error> {
+        let find = |packages: &Option<Vec<Package>>| {
+            let mut all = packages.iter().flatten();
+            all.find(|p| p.id == pid).cloned()
+        };
+        let Some(package) = find(&self.packages.borrow()) else {
+            return self.refused("That shader package is not in the list any more.");
+        };
+        let (label, work) = match on {
+            true => (
+                format!("Downloading {}…", package.name),
+                Work::InstallPackage(package),
+            ),
+            false => (
+                format!("Removing {}…", package.name),
+                Work::RemovePackage(pid),
+            ),
+        };
+        Ok(self.job(&label, false, work).await)
     }
 
     pub async fn remove_data_now(&self) -> Result<(), Error> {
@@ -300,10 +285,15 @@ impl Reshade {
             let manifest = self.manifest.borrow();
             if !manifest.problem.is_empty() {
                 // which games still use the files is unknown: their ReShade.ini point at them
-                return Err(install::error(manifest.problem.clone()));
+                return Err(Error::refusal(manifest.problem.clone()));
+            }
+            if !manifest.unread.is_empty() {
+                return Err(Error::refusal(
+                    "Part of the list of games set up is damaged; a game may still use these files.",
+                ));
             }
             if !manifest.entries.is_empty() {
-                return Err(install::error(
+                return Err(Error::refusal(
                     "Turn ReShade off in all games first; they still use these files.",
                 ));
             }
@@ -317,7 +307,7 @@ impl Reshade {
             Ok(())
         })
         .await?;
-        self.release.borrow_mut().clear();
+        *self.release.borrow_mut() = Release::default();
         self.save_release()?;
         *self.packages.borrow_mut() = None;
         Ok(())

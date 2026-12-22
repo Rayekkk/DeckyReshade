@@ -15,50 +15,40 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use dk::net::Cancel;
-use dk::rpc::{fail, ok, with};
+use dk::rpc::{fail, ok};
 use dk::update::{Config, Updates};
 use dk::{Error, json};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::games::{self, Game};
-use crate::install::{self, Manifest};
-use crate::{diag, release, renodx, shaders, values};
-use game::{real, sources};
-pub use jobs::Work;
+use crate::install;
+use crate::manifest::{Choices, Entry, Manifest};
+use crate::renodx::Mod;
+use crate::saved::{RENODX_FORMAT, Release, RenodxList, Settings};
+use crate::shaders::Package;
+use crate::{diag, paths, release, renodx, shaders};
+use game::inside;
+use jobs::Work;
 
 const REPOSITORY: &str = "Rayekkk/DeckyReshade";
 const CHECK_EVERY: f64 = 24.0 * 3600.0;
-/// 2: engine-wide mods, 3: notes without the engine, 4: Engine.ini and settings; older: fetched again
-const RENODX_FORMAT: i64 = 4;
 /// the effect that turns SDR into HDR, from ReShade's package list
 const AUTOHDR_PACKAGE: &str = "advancedautohdr-by-pumbo";
-/// Failures whose text is written for the user; any other is only in the log (its text may hold a path).
-const EXPECTED: [&str; 4] = ["InstallError", "ReleaseError", "RenoDXError", "ShaderError"];
 const NOT_FOUND: &str = "Game not found; close and reopen this menu to rescan the library.";
 
-/// addon: ReShade's add-on build; version: "latest" or one of the known versions; use_launch_options: the user puts
-/// ReShade's line into each game's launch options and the plugin leaves Wine alone.
-fn default_settings() -> Map<String, Value> {
-    object(json!({"addon": true, "version": "latest", "use_launch_options": false}))
-}
-
-fn object(value: Value) -> Map<String, Value> {
-    match value {
-        Value::Object(map) => map,
-        _ => Map::new(),
+/// What the panel says about a failure: a refusal is written for the user; any other is only in the log (its text may
+/// hold a path).
+fn message(e: &Error) -> &str {
+    match e.is_refusal() {
+        true => e.message(),
+        false => dk::rpc::UNEXPECTED,
     }
 }
 
-fn message(e: &Error) -> String {
-    match EXPECTED.contains(&e.name()) {
-        true => e.message().to_owned(),
-        false => dk::rpc::UNEXPECTED.to_owned(),
-    }
-}
-
-/// A refusal (an expected error of our own) as a warning; anything else as an error.
+/// A refusal as a warning; anything else as an error.
 fn log_failure(what: &str, e: &Error) {
-    match EXPECTED.contains(&e.name()) {
+    match e.is_refusal() {
         true => warn!("{what}: {}", e.message()),
         false => error!("{what}: {e}"),
     }
@@ -85,7 +75,7 @@ impl Paths {
     }
 }
 
-/// The plugin's version from its plugin.json; "0.0.0" when it cannot be read (as Python).
+/// The plugin's version from its plugin.json; "0.0.0" when it cannot be read.
 fn plugin_version(plugin_dir: &Path) -> String {
     std::fs::read(plugin_dir.join("plugin.json"))
         .ok()
@@ -94,79 +84,44 @@ fn plugin_version(plugin_dir: &Path) -> String {
         .unwrap_or_else(|| "0.0.0".into())
 }
 
-/// One of the plugin's own JSON files, {} when it is missing or cannot be read (dk::fs recovers a damaged one).
-fn read_json(path: &Path) -> Map<String, Value> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let options = dk::fs::Json {
-        validate: Some(&dk::json::require_object),
-        ..Default::default()
-    };
-    match dk::fs::load_json(path, json!({}), &options) {
-        Ok(loaded) => {
-            use dk::fs::Status;
-            if matches!(loaded.status, Status::Recovered | Status::Lost) {
-                warn!("{name} {}: {}", loaded.status.as_str(), loaded.detail);
-            }
-            object(loaded.value)
-        }
-        Err(e) => {
-            error!("{name} could not be read: {}", e.shown());
-            Map::new()
-        }
-    }
+/// Whether version a is newer than version b; not when either is missing or no version.
+fn newer(a: Option<&str>, b: Option<&str>) -> bool {
+    let numbers = |version: Option<&str>| version.and_then(release::version_tuple);
+    numbers(a)
+        .zip(numbers(b))
+        .is_some_and(|(newer, older)| newer > older)
 }
 
-/// Whether version a is newer than version b (False when either is missing).
-fn newer(a: &Value, b: &Value) -> Result<bool, Error> {
-    Ok(values::truthy(a)
-        && values::truthy(b)
-        && release::version_tuple(a)? > release::version_tuple(b)?)
+/// The download the panel follows.
+#[derive(Clone, Debug, Default, Serialize)]
+struct Job {
+    /// "" when none runs
+    task: String,
+    /// why the last one failed, or what it still has to say; shown until the user dismisses it
+    error: String,
 }
 
-fn load_settings(path: &Path) -> Map<String, Value> {
-    let saved = read_json(path);
-    let mut settings = default_settings();
-    for (k, default) in settings.iter_mut() {
-        let same_type = matches!(
-            (saved.get(k), &*default),
-            (Some(Value::Bool(_)), Value::Bool(_)) | (Some(Value::String(_)), Value::String(_))
-        );
-        if same_type {
-            *default = saved[k].clone();
-        }
-    }
-    let version = settings["version"].as_str().unwrap_or("latest");
-    if version != "latest" && !release::versions().contains(&version) {
-        settings.insert("version".into(), json!("latest"));
-    }
-    settings
-}
-
-/// The plugin's state between calls (`self` in Python).
+/// The plugin's state between calls.
 pub struct Reshade {
     paths: Paths,
     version: String,
     pub updates: Updates,
     pub manifest: RefCell<Manifest>,
-    settings: RefCell<Map<String, Value>>,
-    /// {"version", "addon"}: the ReShade build games use; {"latest", "checked_at", "check_error"}: reshade.me
-    release: RefCell<Map<String, Value>>,
-    /// the RenoDX wiki's mod list, kept between restarts: {"mods", "fetched_at", "error", "format"}
-    renodx: RefCell<Map<String, Value>>,
+    settings: RefCell<Settings>,
+    release: RefCell<Release>,
+    /// kept between restarts
+    renodx: RefCell<RenodxList>,
     /// appid -> its mod, for the library
-    renodx_match: RefCell<HashMap<u64, Value>>,
+    renodx_match: RefCell<HashMap<u64, Mod>>,
     games: RefCell<Vec<Game>>,
     scanned: Cell<bool>,
     /// appid -> session start (epoch s)
-    sessions: RefCell<HashMap<String, f64>>,
-    job: RefCell<(String, String)>,
+    sessions: RefCell<HashMap<u64, f64>>,
+    job: RefCell<Job>,
     /// what a job that worked still has to say; shown like its error
     note: RefCell<String>,
     /// the shader package list, loaded when needed
-    packages: RefCell<Option<Vec<Value>>>,
+    packages: RefCell<Option<Vec<Package>>>,
     lock: tokio::sync::Mutex<()>,
     /// settings change during jobs too, so not under lock
     settings_lock: tokio::sync::Mutex<()>,
@@ -191,7 +146,7 @@ impl Reshade {
         config.max_members = 512;
         Self {
             manifest: RefCell::new(Manifest::open(paths.settings_dir.join("manifest.json"))),
-            settings: RefCell::new(default_settings()),
+            settings: RefCell::default(),
             release: RefCell::default(),
             renodx: RefCell::default(),
             renodx_match: RefCell::default(),
@@ -236,16 +191,18 @@ impl Reshade {
         self.paths.data_dir.join("renodx.json")
     }
 
-    fn setting(&self, key: &str) -> Value {
-        self.settings
-            .borrow()
-            .get(key)
-            .cloned()
-            .unwrap_or(Value::Null)
+    fn build(&self) -> Build {
+        let release = self.release.borrow();
+        Build {
+            root: self.reshade_root(),
+            renodx_root: self.renodx_root(),
+            version: release.version.clone().unwrap_or_default(),
+            addon: release.addon.unwrap_or(false),
+        }
     }
 
-    /// `_main` up to the background tasks.
-    pub fn start(&self) -> Result<(), Error> {
+    /// Everything before the background tasks.
+    pub fn start(&self) {
         for path in [
             self.reshade_root(),
             self.shaders_root(),
@@ -277,90 +234,62 @@ impl Reshade {
         for name in install::finish(&mut self.manifest.borrow_mut()) {
             info!("{name}: turning ReShade on or off was cut off; it is off now");
         }
-        *self.settings.borrow_mut() = load_settings(&self.settings_path());
-        *self.release.borrow_mut() = read_json(&self.release_path());
-        let mut renodx = read_json(&self.renodx_path());
-        if let Some(Value::Array(mods)) = renodx.get_mut("mods") {
-            // a list saved before the author check: their files only
-            for m in mods.iter_mut() {
-                if let Value::Object(m) = m {
-                    let files: Map<String, Value> = match m.get("files") {
-                        Some(Value::Object(files)) => files
-                            .iter()
-                            .filter(|(_, u)| renodx::trusted(u))
-                            .map(|(b, u)| (b.clone(), u.clone()))
-                            .collect(),
-                        _ => Map::new(),
-                    };
-                    m.insert("files".into(), Value::Object(files));
-                }
-            }
-        }
-        *self.renodx.borrow_mut() = renodx;
+        *self.settings.borrow_mut() = Settings::load(&self.settings_path());
+        *self.release.borrow_mut() = Release::load(&self.release_path());
+        *self.renodx.borrow_mut() = RenodxList::load(&self.renodx_path());
         let manifest = self.manifest.borrow();
         if !manifest.recovered.is_empty() {
             warn!("manifest.json: {}", manifest.recovered);
         }
         if !manifest.problem.is_empty() {
             error!("manifest.json: {}", manifest.problem);
-            self.job.borrow_mut().1 = manifest.problem.clone();
+            self.job.borrow_mut().error = manifest.problem.clone();
+        } else if !manifest.unread.is_empty() {
+            self.job.borrow_mut().error =
+                "Part of the list of games set up is damaged; the games in it cannot be changed. The \
+                 Decky log has the details."
+                    .into();
         }
         let release = self.release.borrow();
         info!(
             "DeckyReshade {} on {}: settings={} reshade={} addon={} games set up={}",
             self.version,
             diag::os_release(Path::new("/etc/os-release")),
-            values::str_of(&Value::Object(self.settings.borrow().clone())),
-            values::str_of(release.get("version").unwrap_or(&Value::Null)),
-            values::str_of(release.get("addon").unwrap_or(&Value::Null)),
+            self.settings.borrow().view(),
+            release.version.as_deref().unwrap_or("none"),
+            release.addon.unwrap_or(false),
             manifest.entries.len()
         );
-        Ok(())
     }
 
     /// What runs beside the calls from the start: the library, RenoDX's list and a new ReShade.
     pub fn start_tasks(self: &Rc<Self>) {
         let s = self.clone();
         spawn(self, async move {
-            if let Err(e) = s.scan_games().await {
+            if let Err(e) = s.scan_games(()).await {
                 error!("startup scan: {e}");
             }
         });
-        let fetched_at = self
-            .renodx
-            .borrow()
-            .get("fetched_at")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
-        let format = self.renodx.borrow().get("format").cloned();
-        if now() - fetched_at > CHECK_EVERY
-            || format.is_none_or(|f| !values::eq(&f, &json!(RENODX_FORMAT)))
-        {
+        let is_old = |at: Option<f64>| now() - at.unwrap_or(0.0) > CHECK_EVERY;
+        let (fetched_at, format) = {
+            let list = self.renodx.borrow();
+            (list.fetched_at, list.format)
+        };
+        if is_old(fetched_at) || format != Some(RENODX_FORMAT) {
             let s = self.clone();
             spawn(self, async move {
-                if let Err(e) = s.refresh_renodx().await {
+                if let Err(e) = s.refresh_renodx(()).await {
                     error!("RenoDX refresh: {e}");
                 }
             });
         }
-        let checked_at = self
-            .release
-            .borrow()
-            .get("checked_at")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
-        if self.installed().is_some()
-            && self.setting("version") == "latest"
-            && now() - checked_at > CHECK_EVERY
-        {
+        let latest = self.settings.borrow().version == "latest";
+        let checked_at = self.release.borrow().checked_at;
+        if self.installed().is_some() && latest && is_old(checked_at) {
             let s = self.clone();
             spawn(self, async move {
-                if let Err(e) = s
-                    .job("Checking for a new ReShade…", true, Work::Update)
-                    .await
-                {
-                    error!("startup update: {e}");
-                }
+                s.job("Checking for a new ReShade…", true, Work::Update)
+                    .await;
             });
         }
     }
@@ -368,19 +297,15 @@ impl Reshade {
     // ---- state ---------------------------------------------------------------------------------------------------
 
     fn addon_installed(&self) -> bool {
-        self.release
-            .borrow()
-            .get("addon")
-            .is_some_and(values::truthy)
+        self.release.borrow().addon.unwrap_or(false)
     }
 
     /// The ReShade version games use, when its files are all there.
     fn installed(&self) -> Option<String> {
         let release = self.release.borrow();
-        let version = release.get("version").and_then(Value::as_str)?;
-        let addon = release.get("addon").is_some_and(values::truthy);
-        let folder = self.reshade_root().join(release::variant(version, addon));
-        release::is_complete(&folder).then(|| version.to_owned())
+        let version = release.version.as_ref()?;
+        let variant = release::variant(version, release.addon.unwrap_or(false));
+        release::is_complete(&self.reshade_root().join(variant)).then(|| version.clone())
     }
 
     fn autohdr_ready(&self, packages: &[String]) -> bool {
@@ -390,259 +315,157 @@ impl Reshade {
             && packages.iter().any(|p| p == AUTOHDR_PACKAGE)
     }
 
-    /// {name in the game folder: file} for one game, in Python's order.
-    fn sources(
-        &self,
-        api: &str,
-        bits: &Value,
-        autohdr: bool,
-        renodx_file: Option<&str>,
-    ) -> Result<Vec<(String, String)>, Error> {
-        sources(
-            &self.reshade_root(),
-            &self.renodx_root(),
-            api,
-            bits,
-            autohdr,
-            renodx_file,
-            {
-                let release = self.release.borrow();
-                let version = release
-                    .get("version")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                (version, release.get("addon").is_some_and(values::truthy))
-            },
-        )
-    }
-
     fn match_renodx(&self) {
-        let renodx = self.renodx.borrow();
-        let mods: &[Value] = renodx
-            .get("mods")
-            .and_then(Value::as_array)
-            .map_or(&[], |m| m.as_slice());
+        let mods = &self.renodx.borrow().mods;
         let tables = renodx::index(mods);
-        *self.renodx_match.borrow_mut() = self
-            .games
-            .borrow()
-            .iter()
-            .filter_map(|g| {
-                renodx::find(&g.name, mods, &tables).map(|i| (g.appid, mods[i].clone()))
-            })
-            .collect();
+        let games = self.games.borrow();
+        let found = games.iter().filter_map(|game| {
+            let found = renodx::find(&game.name, mods, &tables)?;
+            Some((game.appid, mods[found].clone()))
+        });
+        *self.renodx_match.borrow_mut() = found.collect();
     }
 
-    /// The mod of that name in the list (Python's `==`).
-    fn find_mod(&self, name: &Value) -> Option<Value> {
-        let renodx = self.renodx.borrow();
-        renodx
-            .get("mods")
-            .and_then(Value::as_array)?
-            .iter()
-            .find(|m| values::eq(m.get("name").unwrap_or(&Value::Null), name))
-            .cloned()
-    }
-
-    pub fn state(&self) -> Result<Value, Error> {
-        let release = self.release.borrow().clone();
-        let latest = release.get("latest").cloned().unwrap_or(Value::Null);
+    pub fn state(&self) -> Value {
+        let release = self.release.borrow();
+        let latest = release.latest.as_deref();
         let installed = self.installed();
-        let known = json!(release::fallback());
+        let known = release::fallback();
         let packages = shaders::installed(&self.shaders_root());
-        let installed_value = installed.as_ref().map_or(Value::Null, |v| json!(v));
         let renodx = self.renodx.borrow();
-        let count = match renodx.get("mods") {
-            Some(Value::Array(m)) => m.len(),
-            Some(Value::Object(m)) => m.len(),
-            Some(Value::String(m)) => m.chars().count(),
-            _ => 0,
-        };
         let matched = self.renodx_match.borrow();
-        let games: Vec<Value> = self
-            .games
-            .borrow()
-            .iter()
-            .map(|g| {
-                let status = matched.get(&g.appid).and_then(|m| m.get("status")).cloned();
-                json!({"appid": g.appid, "name": g.name, "nonsteam": g.nonsteam,
-                       "renodx": status.unwrap_or(Value::Null)})
-            })
-            .collect();
+        let games = self.games.borrow();
+        let games = games.iter().map(|g| {
+            let status = matched.get(&g.appid).map(|m| &m.status);
+            json!({"appid": g.appid, "name": g.name, "nonsteam": g.nonsteam, "renodx": status})
+        });
         let manifest = self.manifest.borrow();
-        let mut enabled: Vec<(String, Value)> = manifest
-            .entries
-            .iter()
-            .map(|(a, e)| {
-                let name = e.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
-                let appid: Value = serde_json::from_str(a).unwrap_or(json!(a));
-                let field = |k: &str| e.get(k).cloned().unwrap_or(Value::Null);
-                let view = json!({"appid": appid, "name": field("name"), "api": field("api"), "exe": field("exe"),
-                                  "bits": field("bits"), "autohdr": e.get("autohdr").is_some_and(values::truthy),
-                                  "renodx": e.get("renodx").cloned().unwrap_or(json!(""))});
-                (name.to_lowercase(), view)
-            })
-            .collect();
-        enabled.sort_by(|a, b| a.0.cmp(&b.0));
-        let launch: Map<String, Value> = games::APIS
-            .iter()
-            .map(|a| ((*a).to_owned(), json!(install::launch_options(a))))
-            .collect();
-        let (task, error) = self.job.borrow().clone();
-        Ok(json!({
+        let mut enabled: Vec<(&u64, &Entry)> = manifest.entries.iter().collect();
+        enabled.sort_by_cached_key(|(_, e)| e.name.to_lowercase());
+        let enabled = enabled.into_iter().map(|(appid, e)| {
+            json!({"appid": appid, "name": e.name, "api": e.api, "exe": e.exe, "bits": e.bits,
+                   "autohdr": e.choices.autohdr, "renodx": e.choices.renodx})
+        });
+        let launch = games::APIS.iter().map(|api| {
+            let options = install::launch_options(api);
+            ((*api).to_owned(), json!(options))
+        });
+        let settings = self.settings.borrow();
+        json!({
             "version": self.version,
             "home": self.paths.home.to_string_lossy(), // the About page shows a saved update as ~/…
             "reshade": {
-                "installed": installed_value,
-                "addon": release.get("addon").cloned().unwrap_or(json!(false)),
+                "installed": installed,
+                "addon": release.addon.unwrap_or(false),
                 "latest": latest,
                 "known": known,
-                "newer_than_known": if newer(&latest, &known)? { latest.clone() } else { Value::Null },
-                "update_available": self.setting("version") == "latest" && newer(&known, &installed_value)?,
-                "check_error": release.get("check_error").cloned().unwrap_or(json!("")),
+                "newer_than_known": latest.filter(|latest| newer(Some(latest), Some(known))),
+                "update_available":
+                    settings.version == "latest" && newer(Some(known), installed.as_deref()),
+                "check_error": release.check_error.as_deref().unwrap_or(""),
                 "versions": release::versions(),
                 "autohdr_ready": self.autohdr_ready(&packages),
             },
-            "job": {"task": task, "error": error},
-            "settings": *self.settings.borrow(),
-            "launch_options": launch,
-            "renodx": {"count": count, "fetched_at": renodx.get("fetched_at").cloned().unwrap_or(json!(0)),
-                       "error": renodx.get("error").cloned().unwrap_or(json!(""))},
+            "job": *self.job.borrow(),
+            "settings": settings.view(),
+            "launch_options": launch.collect::<Map<_, _>>(),
+            "renodx": {"count": renodx.mods.len(), "error": renodx.error,
+                       "fetched_at": renodx.fetched_at.map_or(json!(0), |at| json!(at))},
             "scanned": self.scanned.get(),
-            "games": games,
-            "enabled": enabled.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+            "games": games.collect::<Vec<_>>(),
+            "enabled": enabled.collect::<Vec<_>>(),
             "shaders": {"installed": packages, "packages": *self.packages.borrow()},
-        }))
+        })
+    }
+
+    pub async fn get_state(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        Ok(ok(Some(self.state())))
     }
 
     /// The settings with changes, written first: memory changes only once the file has them.
-    async fn save_settings(&self, changes: Map<String, Value>) -> Result<(), Error> {
-        {
-            let _lock = self.settings_lock.lock().await; // each write starts from what the one before it saved
-            let mut settings = self.settings.borrow().clone();
-            for (k, v) in &changes {
-                settings.insert(k.clone(), v.clone());
-            }
-            dk::fs::write_json(
-                &self.settings_path(),
-                &Value::Object(settings.clone()),
-                &Default::default(),
-            )?;
-            *self.settings.borrow_mut() = settings;
-        }
-        info!("settings: {}", values::str_of(&Value::Object(changes)));
+    async fn save_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), Error> {
+        let _lock = self.settings_lock.lock().await; // each write starts from what the one before it saved
+        let mut settings = self.settings.borrow().clone();
+        change(&mut settings);
+        settings.save(&self.settings_path()).map_err(|e| {
+            error!("settings not saved: {e}");
+            Error::refusal(format!("The settings could not be saved ({}).", e.shown()))
+        })?;
+        info!("settings: {}", settings.view());
+        *self.settings.borrow_mut() = settings;
         Ok(())
     }
 
     fn save_release(&self) -> Result<(), Error> {
-        let release = Value::Object(self.release.borrow().clone());
-        dk::fs::write_json(&self.release_path(), &release, &Default::default())?;
-        Ok(())
+        self.release.borrow_mut().save(&self.release_path())
     }
 
-    fn settings_failed(&self, e: &Error) -> Result<Value, Error> {
-        error!("settings not saved: {e}");
-        Ok(fail(
-            format!("The settings could not be saved ({}).", e.shown()),
-            Some(self.state()?),
-        ))
+    /// A refusal of a call that always answers with the state.
+    fn refused(&self, why: impl std::fmt::Display) -> Result<Value, Error> {
+        Ok(fail(why, Some(self.state())))
     }
 
-    pub async fn set_setting(&self, key: &Value, value: &Value) -> Result<Value, Error> {
-        let known = key
-            .as_str()
-            .filter(|k| matches!(*k, "addon" | "use_launch_options"));
-        let (Some(key), Some(value)) = (known, value.as_bool()) else {
-            return Ok(fail("Unknown setting.", Some(self.state()?)));
+    pub async fn set_setting(self: Rc<Self>, (key, value): (String, bool)) -> Result<Value, Error> {
+        let set = |settings: &mut Settings, value: bool| match key.as_str() {
+            "addon" => settings.addon = value,
+            _ => settings.use_launch_options = value,
         };
-        let before = self.setting(key);
-        if let Err(e) = self.save_settings(pairs([(key, json!(value))])).await {
-            if !e.is_os() {
-                return Err(e);
-            }
-            return self.settings_failed(&e);
+        if !matches!(key.as_str(), "addon" | "use_launch_options") {
+            return self.refused("Unknown setting.");
         }
-        let addon = self
-            .release
-            .borrow()
-            .get("addon")
-            .cloned()
-            .unwrap_or(json!(false));
-        let job_running = !self.job.borrow().0.is_empty();
+        let before = self.settings.borrow().addon;
+        if let Err(e) = self.save_settings(|settings| set(settings, value)).await {
+            return self.refused(e.message());
+        }
+        let job_running = !self.job.borrow().task.is_empty();
         if key == "addon"
-            && self.installed().is_some()
-            && (!values::eq(&json!(value), &addon) || job_running)
+            && let Some(version) = self.installed()
+            && (value != self.addon_installed() || job_running)
         {
-            let version = self.release.borrow()["version"]
-                .as_str()
-                .unwrap_or("")
-                .to_owned();
-            let result = self
-                .job(
-                    "Switching ReShade build…",
-                    false,
-                    Work::SwitchBuild(version, value),
-                )
-                .await?;
-            return self.undo_if_failed(result, pairs([(key, before)])).await;
+            let work = Work::SwitchBuild(version, value);
+            let result = self.job("Switching ReShade build…", false, work).await;
+            return self
+                .undo_if_failed(result, |settings| settings.addon = before)
+                .await;
         }
-        Ok(ok(Some(self.state()?)))
+        Ok(ok(Some(self.state())))
     }
 
     /// A switch whose download failed (offline, busy) puts the setting back, so the panel shows what games use.
     async fn undo_if_failed(
         &self,
         mut result: Value,
-        before: Map<String, Value>,
+        undo: impl FnOnce(&mut Settings),
     ) -> Result<Value, Error> {
         if result["ok"] != json!(true) {
-            if let Err(e) = self.save_settings(before).await {
-                if !e.is_os() {
-                    return Err(e);
-                }
-                error!("settings not put back: {e}");
+            if let Err(e) = self.save_settings(undo).await {
+                error!("settings not put back: {}", e.message());
             }
-            result["state"] = self.state()?;
+            result["state"] = self.state();
         }
         Ok(result)
     }
 
-    pub async fn set_version(&self, version: &Value) -> Result<Value, Error> {
-        let offered = version
-            .as_str()
-            .filter(|v| *v == "latest" || release::versions().contains(v));
-        let Some(version) = offered else {
-            return Ok(fail(
-                "That ReShade version is not offered.",
-                Some(self.state()?),
-            ));
-        };
-        let before = self.setting("version");
-        if let Err(e) = self
-            .save_settings(pairs([("version", json!(version))]))
-            .await
-        {
-            if !e.is_os() {
-                return Err(e);
-            }
-            return self.settings_failed(&e);
+    pub async fn set_version(self: Rc<Self>, (version,): (String,)) -> Result<Value, Error> {
+        if version != "latest" && !release::versions().contains(&version.as_str()) {
+            return self.refused("That ReShade version is not offered.");
+        }
+        let before = self.settings.borrow().version.clone();
+        if let Err(e) = self.save_settings(|s| s.version = version).await {
+            return self.refused(e.message());
         }
         if self.installed().is_none() {
-            return Ok(ok(Some(self.state()?)));
+            return Ok(ok(Some(self.state())));
         }
-        let result = self
-            .job("Switching ReShade version…", false, Work::ApplyVersion)
-            .await?;
-        self.undo_if_failed(result, pairs([("version", before)]))
+        let work = Work::ApplyVersion;
+        let result = self.job("Switching ReShade version…", false, work).await;
+        self.undo_if_failed(result, |settings| settings.version = before)
             .await
     }
 
-    pub async fn scan_games(&self) -> Result<Value, Error> {
+    pub async fn scan_games(self: Rc<Self>, (): ()) -> Result<Value, Error> {
         let root = self.paths.steam_root();
-        let found = tokio::task::spawn_blocking(move || games::all_games(&root))
-            .await
-            .map_err(|e| Error::new("PanicException", e.to_string()))?;
+        let found = dk::blocking(move || Ok(games::all_games(&root))).await?;
         *self.games.borrow_mut() = found;
         self.match_renodx();
         self.scanned.set(true);
@@ -654,7 +477,10 @@ impl Reshade {
                 .change(move |m| install::follow_moved(m, &games, &root))
                 .await
                 .unwrap_or_else(|e| {
-                    vec![format!("games set up not checked against the library: {e}")]
+                    vec![format!(
+                        "games set up not checked against the library: {}",
+                        e.message()
+                    )]
                 });
             for change in changed {
                 info!("library: {change}");
@@ -668,39 +494,33 @@ impl Reshade {
             self.renodx_match.borrow().len()
         );
         drop(games);
-        Ok(ok(Some(self.state()?)))
+        Ok(ok(Some(self.state())))
     }
 
     /// Load the RenoDX wiki's mod list again (also at startup, at most once a day). A failure keeps the old list,
     /// with the reason in state.renodx.error.
-    pub async fn refresh_renodx(&self) -> Result<Value, Error> {
+    pub async fn refresh_renodx(self: Rc<Self>, (): ()) -> Result<Value, Error> {
         match renodx::fetch_list(&self.cancel).await {
             Ok(mods) => {
-                let installable = mods
-                    .iter()
-                    .filter(|m| m.get("files").is_some_and(values::truthy))
-                    .count();
+                let installable = mods.iter().filter(|m| !m.files.is_empty()).count();
                 info!(
                     "RenoDX list: {} mods, {installable} installable",
                     mods.len()
                 );
-                *self.renodx.borrow_mut() = object(
-                    json!({"mods": mods, "fetched_at": now(), "error": "", "format": RENODX_FORMAT}),
-                );
+                *self.renodx.borrow_mut() = RenodxList {
+                    mods,
+                    fetched_at: Some(now()),
+                    error: String::new(),
+                    format: Some(RENODX_FORMAT),
+                };
             }
-            Err(e) if e.name() == "RenoDXError" => {
+            Err(e) if e.is_refusal() => {
                 warn!("RenoDX list: {}", e.message());
-                self.renodx
-                    .borrow_mut()
-                    .insert("error".into(), json!(e.message()));
+                self.renodx.borrow_mut().error = e.message().to_owned();
             }
             Err(e) => return Err(e),
         }
-        let saved = Value::Object(self.renodx.borrow().clone());
-        if let Err(e) = dk::fs::write_json(&self.renodx_path(), &saved, &Default::default()) {
-            if !e.is_os() {
-                return Err(e);
-            }
+        if let Err(e) = self.renodx.borrow().save(&self.renodx_path()) {
             error!("RenoDX list not saved: {e}");
         }
         self.match_renodx();
@@ -708,52 +528,45 @@ impl Reshade {
             "RenoDX: {} game(s) in the library have a mod",
             self.renodx_match.borrow().len()
         );
-        Ok(ok(Some(self.state()?)))
+        Ok(ok(Some(self.state())))
     }
 
     /// Every mod that can be installed from here, for picking one by hand.
-    pub fn get_renodx_mods(&self) -> Value {
+    pub async fn get_renodx_mods(self: Rc<Self>, (): ()) -> Result<Value, Error> {
         let renodx = self.renodx.borrow();
-        let mut mods: Vec<(String, Value)> = renodx
-            .get("mods")
-            .and_then(Value::as_array)
-            .map_or(&[][..], |m| m.as_slice())
-            .iter()
-            .filter(|m| m.get("files").is_some_and(values::truthy))
-            .map(|m| {
-                let name = m.get("name").cloned().unwrap_or(Value::Null);
-                let key = name.as_str().unwrap_or("").to_lowercase();
-                (key, json!({"name": name, "status": m.get("status").cloned().unwrap_or(Value::Null)}))
-            })
-            .collect();
-        mods.sort_by(|a, b| a.0.cmp(&b.0));
-        let list: Vec<Value> = mods.into_iter().map(|(_, m)| m).collect();
-        with(ok(None), &pairs([("mods", json!(list))]))
+        let mut mods: Vec<&Mod> = renodx.mods.iter().collect();
+        mods.retain(|m| !m.files.is_empty());
+        mods.sort_by_cached_key(|m| m.name.to_lowercase());
+        let view = |m: &Mod| json!({"name": m.name, "status": m.status});
+        let mods: Vec<Value> = mods.into_iter().map(view).collect();
+        Ok(json!({"ok": true, "mods": mods}))
     }
 
-    /// Copying game files and hashing them, off the thread that answers the panel, as Python's `asyncio.to_thread`.
+    pub async fn check_for_updates(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        Ok(self.updates.check(true).await)
+    }
+
+    pub async fn perform_update(self: Rc<Self>, (version,): (String,)) -> Result<Value, Error> {
+        Ok(self.updates.download(&version).await)
+    }
+
+    /// Copying game files and hashing them, off the thread that answers the panel.
     /// The caller holds `lock`; the others read the list as it was until this ends, also when it fails.
     async fn change<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Manifest) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
         let mut manifest = self.manifest.borrow().clone();
-        let done = tokio::task::spawn_blocking(move || {
+        let (manifest, result) = dk::blocking(move || {
             let result = work(&mut manifest);
-            (manifest, result)
+            Ok((manifest, result))
         })
-        .await;
-        match done {
-            Ok((manifest, result)) => {
-                *self.manifest.borrow_mut() = manifest;
-                result
-            }
-            // an unexpected error that still ends the job, as Python's `_job` catching every Exception
-            Err(e) => Err(Error::new("PanicException", e.to_string())),
-        }
+        .await?;
+        *self.manifest.borrow_mut() = manifest;
+        result
     }
 
-    /// `_unload`: downloads in flight are cancelled, background tasks stop and no job starts any more.
+    /// Downloads in flight are cancelled, background tasks stop and no job starts any more.
     pub fn unload(&self) {
         self.stopping.set(true);
         self.cancel.cancel();
@@ -765,8 +578,40 @@ impl Reshade {
     }
 }
 
-fn pairs<const N: usize>(items: [(&str, Value); N]) -> Map<String, Value> {
-    items.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+/// The ReShade build games use, and where the files for a game are.
+struct Build {
+    root: PathBuf,
+    renodx_root: PathBuf,
+    version: String,
+    addon: bool,
+}
+
+impl Build {
+    fn dll(&self, bits: u32) -> PathBuf {
+        release::dll_path(&self.root, &self.version, self.addon, bits)
+    }
+
+    /// The files of one game, in the order they are written.
+    fn sources(&self, api: &str, bits: u32, choices: &Choices) -> Result<install::Sources, Error> {
+        if api.is_empty() || !matches!(bits, 32 | 64) {
+            return Err(Error::refusal("its record is damaged"));
+        }
+        let mut files = vec![
+            (format!("{api}.dll"), self.dll(bits)),
+            (
+                install::COMPILER.to_owned(),
+                release::compiler_path(&self.root, bits),
+            ),
+        ];
+        if choices.autohdr {
+            let name = format!("AutoHDR.addon{bits}");
+            files.push((name, release::autohdr_path(&self.root, bits)));
+        }
+        if let Some(file) = &choices.renodx_file {
+            files.push((file.clone(), self.renodx_root.join(paths::path(file))));
+        }
+        Ok(files)
+    }
 }
 
 fn spawn(plugin: &Rc<Reshade>, task: impl std::future::Future<Output = ()> + 'static) {

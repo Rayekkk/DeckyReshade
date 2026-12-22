@@ -2,7 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! Putting ReShade next to a game and taking it away again (reshade_install.py).
+//! Putting ReShade next to a game and taking it away again.
 //!
 //! Rules that make rollback safe:
 //!   * DLLs are only ever added; a file of the same name that is not ours stops the install (another ReShade, a
@@ -19,8 +19,6 @@
 //!   * launch options are never touched; the APIs Proton does not load from the game folder by itself (WINE_APIS) get
 //!     a Wine DLL override in the game's prefix, for its executable alone, taken out again on removal while it is
 //!     still ours.
-//!
-//! The manifest's entries stay the JSON Python wrote (key order included), so either version reads the other's.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -28,11 +26,13 @@ use std::sync::LazyLock;
 
 use dk::Error;
 use dk::fs::{Content, WriteOptions};
+use indexmap::IndexMap;
 use regex::Regex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::games::{APIS, Game};
-use crate::values;
+use crate::manifest::{Choices, Entry, Files, IniRecord, Manifest, Wine};
+use crate::paths::{self, path};
 
 pub const COMPILER: &str = "d3dcompiler_47.dll";
 pub const INI: &str = "ReShade.ini";
@@ -57,17 +57,11 @@ static EXE_NAME: LazyLock<Regex> =
 /// An element of a list in ReShade.ini as it is written there: ",," is a comma inside it. ReShade drops empty ones.
 static INI_ELEMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?:[^,]|,,)+").unwrap());
 
-pub fn error(message: impl Into<String>) -> Error {
-    Error::new("InstallError", message)
-}
+/// Files of a build by their name in a game folder.
+pub type Sources = Vec<(String, PathBuf)>;
 
-fn key_error(key: &str) -> Error {
-    Error::new("KeyError", values::quoted(key))
-}
-
-fn s(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
+/// Values of an INI file: section -> key -> value.
+pub type IniValues = IndexMap<String, IndexMap<String, String>>;
 
 /// `os.path.join(a, b)` of text paths.
 pub fn join(a: &str, b: &str) -> String {
@@ -103,129 +97,6 @@ fn lexists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
-fn text_field<'a>(entry: &'a Map<String, Value>, key: &str) -> Result<&'a str, Error> {
-    entry
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| key_error(key))
-}
-
-/// dk_fs's validate hook: app id -> an entry with the fields everything here relies on.
-fn check_manifest(data: &Value) -> Result<(), String> {
-    dk::json::require_object(data)?;
-    let strings =
-        |v: &Value, keys: &[&str]| keys.iter().all(|k| v.get(*k).is_some_and(Value::is_string));
-    let string_map = |v: &Value| {
-        v.as_object()
-            .is_some_and(|m| m.values().all(Value::is_string))
-    };
-    for (appid, e) in data.as_object().expect("checked") {
-        let good = !appid.is_empty()
-            && appid.bytes().all(|b| b.is_ascii_digit())
-            && e.is_object()
-            && strings(e, &["name", "target_dir", "exe", "api"])
-            && e.get("bits").is_some_and(|b| b.is_i64() || b.is_u64())
-            && e.get("files").is_some_and(string_map)
-            && e.get("wine")
-                .is_none_or(|w| strings(w, &["prefix", "exe", "dll"]))
-            && e.get("backups").is_none_or(string_map)
-            && e.get("engine_ini")
-                .is_none_or(|i| strings(i, &["path", "sha256"]));
-        if !good {
-            return Err(format!(
-                "entry {} is not a game set up by this plugin",
-                values::quoted(appid)
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// `str(int(digits))`.
-fn canonical(digits: &str) -> String {
-    match digits.trim_start_matches('0') {
-        "" => "0".into(),
-        rest => rest.into(),
-    }
-}
-
-/// appid -> {name, target_dir, exe, api, bits, files: {name: sha256}, wine?: {prefix, exe, dll}, backups?: {name:
-/// sha256 of the file set aside}, engine_ini?: {path, existed, mode, sha256}, theirs?: `[names]`,
-/// replacing?: {name: sha256 before the write under way}}
-///
-/// It is the only record of what the plugin put into game folders. A damaged file comes back from its last-good
-/// copy; when that is impossible (or the file cannot be read) `problem` says why and nothing is saved over it.
-#[derive(Clone)]
-pub struct Manifest {
-    path: PathBuf,
-    /// Keyed by the app id's digits, in the order Python's dict keeps.
-    pub entries: Map<String, Value>,
-    pub problem: String,
-    pub recovered: String,
-}
-
-impl Manifest {
-    pub fn open(path: PathBuf) -> Self {
-        let mut manifest = Self {
-            path,
-            entries: Map::new(),
-            problem: String::new(),
-            recovered: String::new(),
-        };
-        let options = dk::fs::Json {
-            validate: Some(&check_manifest),
-            ..Default::default()
-        };
-        let loaded = match dk::fs::load_json(&manifest.path, json!({}), &options) {
-            Ok(loaded) => loaded,
-            Err(e) => {
-                manifest.problem = format!(
-                    "The list of games set up could not be read ({}).",
-                    e.shown()
-                );
-                return manifest;
-            }
-        };
-        use dk::fs::Status;
-        if loaded.status == Status::Lost {
-            manifest.problem =
-                "The list of games set up is damaged, so no game can be changed. It is kept as it \
-                                is; the Decky log has the details."
-                    .into();
-        }
-        if matches!(loaded.status, Status::Lost | Status::Recovered) {
-            manifest.recovered = loaded.detail;
-        }
-        if let Value::Object(map) = loaded.value {
-            for (k, v) in map {
-                manifest.entries.insert(canonical(&k), v);
-            }
-        }
-        manifest
-    }
-
-    pub fn save(&self) -> Result<(), Error> {
-        if !self.problem.is_empty() {
-            return Err(error(self.problem.clone()));
-        }
-        dk::fs::write_json(
-            &self.path,
-            &Value::Object(self.entries.clone()),
-            &Default::default(),
-        )?;
-        Ok(())
-    }
-
-    /// `entries.get(appid)` for a value the panel sent: its key (`TypeError` for a list or dict).
-    pub fn key(&self, appid: &Value) -> Result<Option<String>, Error> {
-        Ok(values::key(appid)?.filter(|k| self.entries.contains_key(k)))
-    }
-
-    pub fn entry(&self, key: &str) -> Option<&Map<String, Value>> {
-        self.entries.get(key).and_then(Value::as_object)
-    }
-}
-
 /// The version in a ReShade DLL of any origin (its log line; empty when it has none), `None` for another file.
 fn reshade_version(path: &Path) -> Option<String> {
     static LINE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
@@ -243,19 +114,19 @@ fn reshade_version(path: &Path) -> Option<String> {
 /// `set_up_there`: the entries of that folder (`of_folder`).
 pub fn others(
     folder: &str,
-    entry: Option<&Map<String, Value>>,
-    set_up_there: &[Map<String, Value>],
+    entry: Option<&Entry>,
+    set_up_there: &[Entry],
     build: &Path,
 ) -> Vec<Value> {
-    let set_up = entry.and_then(|e| e.get("api")).and_then(Value::as_str);
+    let set_up = entry.map(|e| e.api.as_str());
     let mut current = None;
     let mut found = vec![];
     for api in APIS {
-        let path = Path::new(folder).join(format!("{api}.dll"));
-        if set_up.is_some_and(|a| a != api) || !path.is_file() {
+        let dll = path(folder).join(format!("{api}.dll"));
+        if set_up.is_some_and(|a| a != api) || !dll.is_file() {
             continue;
         }
-        let Ok(digest) = dk::fs::sha256_file(&path) else {
+        let Ok(digest) = dk::fs::sha256_file(&dll) else {
             continue;
         };
         let current = current.get_or_insert_with(|| dk::fs::sha256_file(build).ok());
@@ -264,7 +135,7 @@ pub fn others(
         {
             continue;
         }
-        let version = reshade_version(&path);
+        let version = reshade_version(&dll);
         if set_up.is_some() || version.is_some() {
             found.push(json!({"api": api, "reshade": version.is_some(), "version": version.unwrap_or_default()}));
         }
@@ -273,22 +144,20 @@ pub fn others(
 }
 
 /// Every game set up in that folder: a Steam game and a shortcut to its executable share their files.
-pub fn of_folder(manifest: &Manifest, folder: &str) -> Vec<Map<String, Value>> {
-    let entries = manifest.entries.values().filter_map(Value::as_object);
-    let here =
-        |e: &&Map<String, Value>| e.get("target_dir").and_then(Value::as_str) == Some(folder);
-    entries.filter(here).cloned().collect()
+pub fn of_folder(manifest: &Manifest, folder: &str) -> Vec<Entry> {
+    let here = |e: &&Entry| e.target_dir == folder;
+    manifest.entries.values().filter(here).cloned().collect()
 }
 
 /// Those of them for a program of the same bitness: the others' files do not work in it.
-fn of_bits(mut there: Vec<Map<String, Value>>, bits: &Value) -> Vec<Map<String, Value>> {
-    there.retain(|e| e.get("bits") == Some(bits));
+fn of_bits(mut there: Vec<Entry>, bits: u32) -> Vec<Entry> {
+    there.retain(|e| e.bits == bits);
     there
 }
 
 /// Whether one of them put this file there.
-fn put_there(set_up_there: &[Map<String, Value>], name: &str, digest: &str) -> bool {
-    set_up_there.iter().any(|e| ours(e, name, digest))
+fn put_there(set_up_there: &[Entry], name: &str, digest: &str) -> bool {
+    set_up_there.iter().any(|e| e.wrote(name, digest))
 }
 
 /// Whether another file in the place of ReShade's DLL may be set aside for it: only a ReShade, when the user asks for
@@ -297,37 +166,37 @@ fn may_set_aside(
     target: &str,
     dll: &str,
     digest: &str,
-    there: &[Map<String, Value>],
+    there: &[Entry],
     replace: bool,
 ) -> Result<(), Error> {
-    let path = join(target, dll);
+    let file = join(target, dll);
     if put_there(there, dll, digest) {
-        return Err(error(format!(
+        return Err(Error::refusal(format!(
             "{dll} in this folder is for another game entry, whose program has another bitness; turn ReShade off there \
              first"
         )));
     }
-    if reshade_version(Path::new(&path)).is_none() {
-        return Err(error(format!(
+    if reshade_version(&path(&file)).is_none() {
+        return Err(Error::refusal(format!(
             "{dll} already exists in the game folder and is not ours (another ReShade or a mod?); leaving it alone"
         )));
     }
     if !replace {
-        return Err(error(format!(
+        return Err(Error::refusal(format!(
             "{dll} in the game folder is a ReShade that DeckyReshade did not put there; leaving it alone. The game's \
              page has a button that replaces it (if you do not see it, turn ReShade off here first)."
         )));
     }
-    backup_free(&path, dll, digest)
+    backup_free(&file, dll, digest)
 }
 
 /// Refuses when a different file was set aside under that name before.
-fn backup_free(path: &str, name: &str, digest: &str) -> Result<(), Error> {
-    let backup = PathBuf::from(with_suffix(path, BACKUP));
+fn backup_free(file: &str, name: &str, digest: &str) -> Result<(), Error> {
+    let backup = backup_of(file);
     if !lexists(&backup) || dk::fs::sha256_file(&backup).is_ok_and(|b| b == digest) {
         return Ok(());
     }
-    Err(error(format!(
+    Err(Error::refusal(format!(
         "{name}{BACKUP}, set aside earlier in the game folder, is another file than {name}; leaving both alone. Move \
          or delete one of them, then try again."
     )))
@@ -345,27 +214,23 @@ pub fn check_dll(
     replace: bool,
 ) -> Result<(), Error> {
     let dll = format!("{api}.dll");
-    let Ok(digest) = dk::fs::sha256_file(Path::new(&join(target, &dll))) else {
+    let Ok(digest) = dk::fs::sha256_file(&path(&join(target, &dll))) else {
         return Ok(()); // nothing there, or a dangling link
     };
     let there = of_folder(manifest, target);
     // this game's own file goes when it is turned off, unless the folder's other entry has it in use for another bitness
-    let key = appid.to_string();
-    let own = manifest.entry(&key).is_some_and(|e| {
-        e.get("target_dir").and_then(Value::as_str) == Some(target) && ours(e, &dll, &digest)
-    });
-    let stays = manifest.entries.iter().any(|(k, e)| {
-        let listed = e.get("theirs").and_then(Value::as_array);
-        *k != key
-            && e.get("target_dir").and_then(Value::as_str) == Some(target)
-            && e.get("bits") != Some(&json!(bits))
-            && (e.get("files").and_then(|f| f.get(&dll)).is_some()
-                || listed.is_some_and(|t| t.contains(&json!(dll))))
+    let own = manifest.entries.get(&appid);
+    let own = own.is_some_and(|e| e.target_dir == target && e.wrote(&dll, &digest));
+    let stays = manifest.entries.iter().any(|(id, e)| {
+        *id != appid
+            && e.target_dir == target
+            && e.bits != bits
+            && (e.files.contains_key(&dll) || e.theirs.contains(&dll))
     });
     if own && !stays {
         return Ok(());
     }
-    if put_there(&of_bits(there.clone(), &json!(bits)), &dll, &digest)
+    if put_there(&of_bits(there.clone(), bits), &dll, &digest)
         || dk::fs::sha256_file(build).is_ok_and(|b| b == digest)
     {
         return Ok(());
@@ -391,20 +256,25 @@ pub fn wine_prefix(game: &Game, steam_root: &Path) -> String {
     if !game.nonsteam {
         libraries.push(dirname(&dirname(&game.install_dir)));
     }
-    libraries.push(s(&steam_root.join("steamapps")));
+    libraries.push(paths::text(&steam_root.join("steamapps")));
     for steamapps in libraries {
-        let path = join(&join(&steamapps, "compatdata"), &game.appid.to_string());
-        if Path::new(&path).join("pfx").join(REGISTRY).is_file() {
-            return path;
+        let prefix = join(&join(&steamapps, "compatdata"), &game.appid.to_string());
+        if registry_path(&prefix).is_file() {
+            return prefix;
         }
     }
     String::new()
 }
 
+/// `path` from the root, as realpath wants it.
+pub fn absolute(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
+}
+
 /// Whether a process runs in the prefix (the game, its launcher, a wineserver still closing). Wine keeps the registry
 /// in memory and writes it back on exit, so a change made meanwhile would be lost.
 pub fn prefix_in_use(prefix: &str) -> bool {
-    let real = dk::fs::realpath(&std::path::absolute(prefix).unwrap_or_else(|_| prefix.into()));
+    let real = dk::fs::realpath(&absolute(path(prefix)));
     let with_pfx = real.join("pfx");
     let Ok(pids) = std::fs::read_dir("/proc") else {
         return false;
@@ -426,14 +296,8 @@ pub fn prefix_in_use(prefix: &str) -> bool {
                 None => (var, &[][..]),
             };
             if (name == b"STEAM_COMPAT_DATA_PATH" || name == b"WINEPREFIX") && !value.is_empty() {
-                #[cfg(unix)]
-                let value = PathBuf::from(
-                    <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(value),
-                );
-                #[cfg(not(unix))]
-                let value = PathBuf::from(String::from_utf8_lossy(value).into_owned());
-                let path = dk::fs::realpath(&std::path::absolute(&value).unwrap_or(value));
-                if path == real || path == with_pfx {
+                let value = dk::fs::realpath(&absolute(path(&paths::decode(value))));
+                if value == real || value == with_pfx {
                     return true;
                 }
             }
@@ -448,10 +312,10 @@ fn section(exe: &str) -> String {
 }
 
 fn registry_path(prefix: &str) -> PathBuf {
-    Path::new(prefix).join("pfx").join(REGISTRY)
+    path(prefix).join("pfx").join(REGISTRY)
 }
 
-/// The registry's lines as bytes, split at "\n" (Python's surrogateescape keeps every byte).
+/// The registry's lines as bytes, split at "\n".
 fn registry(prefix: &str) -> Result<Vec<Vec<u8>>, std::io::Error> {
     let data = std::fs::read(registry_path(prefix))?;
     Ok(data.split(|b| *b == b'\n').map(<[u8]>::to_vec).collect())
@@ -487,9 +351,10 @@ fn find_section(lines: &[Vec<u8>], exe: &str) -> Option<(usize, usize)> {
 fn set_dll_override(prefix: &str, exe: &str, dll: &str) -> Result<bool, Error> {
     if !EXE_NAME.is_match(exe) {
         // Wine would escape other characters in the key
-        return Err(error(format!(
-            "the executable's name ({exe}) is not one the plugin can set Wine up for; turn on \"Use launch \
-             options\" in Settings instead"
+        return Err(Error::refusal(format!(
+            "the executable's name ({}) is not one the plugin can set Wine up for; turn on \"Use launch \
+             options\" in Settings instead",
+            paths::shown(exe)
         )));
     }
     let mut lines = registry(prefix)?;
@@ -512,7 +377,7 @@ fn set_dll_override(prefix: &str, exe: &str, dll: &str) -> Result<bool, Error> {
                 return Ok(false);
             }
             if current.is_some() {
-                return Err(error(format!(
+                return Err(Error::refusal(format!(
                     "this game already has its own Wine setting for {dll}; leaving it alone. Turn on \"Use launch \
                      options\" in Settings instead"
                 )));
@@ -571,6 +436,12 @@ fn search_paths(shaders_dir: &str) -> [(&'static str, String); 2] {
     ]
 }
 
+/// The lines of a text whose line ends are "\n", "\r\n" or "\r", without them.
+fn lines(text: &str) -> Vec<String> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    text.lines().map(str::to_owned).collect()
+}
+
 /// A new ReShade.ini: our shader folders, presets next to the game, no first-run tutorial.
 fn ini_text(shaders_dir: &str) -> String {
     let mut text = String::from("[GENERAL]\n");
@@ -583,15 +454,15 @@ fn ini_text(shaders_dir: &str) -> String {
 /// An existing ReShade.ini with our shader folders added to its search paths (the user's paths stay).
 fn with_shader_paths(text: &str, shaders_dir: &str) -> String {
     let ours = search_paths(shaders_dir);
-    let mut lines = values::lines(text.as_bytes());
-    let general = |l: &String| values::strip(l).to_uppercase() == "[GENERAL]";
+    let mut lines = lines(text);
+    let general = |l: &String| l.trim().to_uppercase() == "[GENERAL]";
     if !lines.iter().any(general) {
         // before the keys are read: those above every section are in it from now on
         lines.splice(0..0, ["[GENERAL]".to_owned(), String::new()]);
     }
     let (mut section, mut seen) = (String::new(), vec![]);
     for line in lines.iter_mut() {
-        let stripped = values::strip(line);
+        let stripped = line.trim();
         if stripped.starts_with('[') {
             section = stripped.to_uppercase();
             continue;
@@ -622,41 +493,31 @@ fn with_shader_paths(text: &str, shaders_dir: &str) -> String {
     lines.join("\n") + "\n"
 }
 
-/// An INI text with values ({section: {key: value}}) set: an existing key gets the value, a missing one goes at the
-/// top of its section, a missing section at the end; everything else stays. Sections and keys match without case.
-fn with_values(text: &str, values: &Map<String, Value>) -> String {
-    let mut lines = values::lines(text.as_bytes());
+/// An INI text with values set: an existing key gets the value, a missing one goes at the top of its section, a missing
+/// section at the end; everything else stays. Sections and keys match without case.
+fn with_values(text: &str, values: &IniValues) -> String {
+    let mut lines = lines(text);
     for (section, keys) in values {
         let wanted = format!("[{section}]").to_lowercase();
-        let pairs: Vec<(String, String)> = match keys {
-            Value::Object(keys) => keys
-                .iter()
-                .map(|(k, v)| (k.clone(), values::str_of(v)))
-                .collect(),
-            _ => vec![], // shortcut: a list saved by Python always has a map here
-        };
-        let Some(start) = lines
-            .iter()
-            .position(|l| values::strip(l).to_lowercase() == wanted)
-        else {
-            while lines.last().is_some_and(|l| values::strip(l).is_empty()) {
+        let Some(start) = lines.iter().position(|l| l.trim().to_lowercase() == wanted) else {
+            while lines.last().is_some_and(|l| l.trim().is_empty()) {
                 lines.pop();
             }
             if !lines.is_empty() {
                 lines.push(String::new());
             }
             lines.push(format!("[{section}]"));
-            lines.extend(pairs.iter().map(|(k, v)| format!("{k}={v}")));
+            lines.extend(keys.iter().map(|(k, v)| format!("{k}={v}")));
             continue;
         };
-        for (key, value) in pairs {
+        for (key, value) in keys {
             let end = (start + 1..lines.len())
-                .find(|i| values::strip(&lines[*i]).starts_with('['))
+                .find(|i| lines[*i].trim().starts_with('['))
                 .unwrap_or(lines.len());
             let at = (start + 1..end).find(|i| {
-                let stripped = values::strip(&lines[*i]);
+                let stripped = lines[*i].trim();
                 let name = stripped.split_once('=').map_or(stripped, |(k, _)| k);
-                values::strip(name).to_lowercase() == key.to_lowercase()
+                name.trim().to_lowercase() == key.to_lowercase()
             });
             match at {
                 None => lines.insert(start + 1, format!("{key}={value}")),
@@ -669,8 +530,8 @@ fn with_values(text: &str, values: &Map<String, Value>) -> String {
 
 /// ReShade.ini with the AutoHDR add-on's switch on: `[HDR] EnableHDR=1`.
 fn with_hdr(text: &str) -> String {
-    let values = json!({"HDR": {"EnableHDR": "1"}});
-    with_values(text, values.as_object().expect("an object"))
+    let switch = IndexMap::from([("EnableHDR".to_owned(), "1".to_owned())]);
+    with_values(text, &IndexMap::from([("HDR".to_owned(), switch)]))
 }
 
 /// The Unreal Engine project a game is: the folder holding the exe's Binaries, or the one folder beside Engine with
@@ -680,7 +541,7 @@ pub fn unreal_project(install_dir: &str, exe: &str) -> String {
     let parts: Vec<&str> = exe.split('/').collect();
     if parts[1..].contains(&"Binaries") {
         let at = parts.iter().position(|p| *p == "Binaries").expect("found");
-        // Python's parts[at - 1]: the last one when Binaries is the first part
+        // the last one when Binaries is the first part
         let before = if at == 0 {
             parts[parts.len() - 1]
         } else {
@@ -690,18 +551,18 @@ pub fn unreal_project(install_dir: &str, exe: &str) -> String {
             return before.to_owned();
         }
     }
-    let Ok(list) = std::fs::read_dir(install_dir) else {
+    let Ok(list) = std::fs::read_dir(path(install_dir)) else {
         return String::new();
     };
     let mut names: Vec<String> = list
         .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
+        .map(|e| paths::text(Path::new(&e.file_name())))
         .collect();
     names.sort();
     let found: Vec<String> = names
         .into_iter()
         .filter(|n| {
-            let dir = Path::new(install_dir).join(n);
+            let dir = path(install_dir).join(path(n));
             n.to_lowercase() != "engine"
                 && dir.join("Binaries").is_dir()
                 && dir.join("Content").is_dir()
@@ -731,7 +592,7 @@ pub fn engine_ini_path(prefix: &str, project: &str) -> String {
     .fold(prefix.to_owned(), |p, part| join(&p, part));
     for platform in ["Windows", "WindowsNoEditor"] {
         let folder = join(&base, platform);
-        if Path::new(&folder).is_dir() {
+        if path(&folder).is_dir() {
             return join(&folder, ENGINE_INI);
         }
     }
@@ -768,7 +629,7 @@ fn chmod(path: &Path, mode: u32) -> Result<(), Error> {
 
 /// A copy with the mode and the times of the file, whole or not there at all.
 fn copy2(src: &Path, dst: &Path) -> Result<(), Error> {
-    let tmp = PathBuf::from(with_suffix(&s(dst), OLD_TMP));
+    let tmp = old_tmp(dst);
     let _ = std::fs::remove_file(&tmp); // a read-only one of a kill could not be written over
     let result = (|| -> Result<(), Error> {
         let mut from = std::fs::File::open(src)?;
@@ -790,63 +651,87 @@ fn copy2(src: &Path, dst: &Path) -> Result<(), Error> {
     result
 }
 
-/// Text decoded as Python's codecs with errors="replace": "utf-16" (its BOM gives the byte order), "utf-8-sig", "utf-8".
-fn decode(data: &[u8], encoding: &str) -> String {
-    match encoding {
-        "utf-16" => {
-            let big = data.starts_with(b"\xfe\xff");
-            let body = &data[2..];
-            let units = body.chunks(2).filter(|c| c.len() == 2).map(|c| match big {
-                true => u16::from_be_bytes([c[0], c[1]]),
-                false => u16::from_le_bytes([c[0], c[1]]),
-            });
-            let mut text: String = char::decode_utf16(units)
-                .map(|c| c.unwrap_or('\u{fffd}'))
-                .collect();
-            if body.len() % 2 == 1 {
-                text.push('\u{fffd}'); // a truncated last unit
-            }
-            text
+/// How a config file is encoded, so it is written back as it was read: Unreal Engine saves one with non-ASCII text in
+/// UTF-16, any other in UTF-8.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Encoding {
+    Utf8,
+    /// with a byte order mark
+    Utf8Bom,
+    /// read in the order its mark says, written little-endian
+    Utf16,
+}
+
+impl Encoding {
+    fn of(data: &[u8]) -> Self {
+        if data.starts_with(b"\xff\xfe") || data.starts_with(b"\xfe\xff") {
+            Self::Utf16
+        } else if data.starts_with(b"\xef\xbb\xbf") {
+            Self::Utf8Bom
+        } else {
+            Self::Utf8
         }
-        "utf-8-sig" => String::from_utf8_lossy(&data[3..]).into_owned(),
-        _ => String::from_utf8_lossy(data).into_owned(),
+    }
+
+    /// The text without its mark; what cannot be read is U+FFFD.
+    fn decode(self, data: &[u8]) -> String {
+        match self {
+            Self::Utf16 => {
+                let big = data.starts_with(b"\xfe\xff");
+                let (units, rest) = data[2..].as_chunks::<2>();
+                let units = units.iter().map(|unit| match big {
+                    true => u16::from_be_bytes(*unit),
+                    false => u16::from_le_bytes(*unit),
+                });
+                let text = char::decode_utf16(units).map(|c| c.unwrap_or('\u{fffd}'));
+                let cut = (!rest.is_empty()).then_some('\u{fffd}');
+                text.chain(cut).collect()
+            }
+            Self::Utf8Bom => String::from_utf8_lossy(&data[3..]).into_owned(),
+            Self::Utf8 => String::from_utf8_lossy(data).into_owned(),
+        }
+    }
+
+    fn encode(self, text: &str) -> Vec<u8> {
+        let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+        match self {
+            Self::Utf16 => [0xff, 0xfe].into_iter().chain(units).collect(),
+            Self::Utf8Bom => [b"\xef\xbb\xbf", text.as_bytes()].concat(),
+            Self::Utf8 => text.as_bytes().to_vec(),
+        }
     }
 }
 
-/// Python's `text.encode(encoding)`: "utf-16" writes a BOM and little-endian units (the machine's order).
-fn encode(text: &str, encoding: &str) -> Vec<u8> {
-    match encoding {
-        "utf-16" => {
-            let mut out = vec![0xff, 0xfe];
-            for unit in text.encode_utf16() {
-                out.extend(unit.to_le_bytes());
-            }
-            out
-        }
-        "utf-8-sig" => [b"\xef\xbb\xbf".as_slice(), text.as_bytes()].concat(),
-        _ => text.as_bytes().to_vec(),
-    }
+/// Where a file set aside waits.
+fn backup_of(file: &str) -> PathBuf {
+    path(&format!("{file}{BACKUP}"))
 }
 
-fn with_suffix(path: &str, suffix: &str) -> String {
-    format!("{path}{suffix}")
+/// A file being written, as 1.x named it.
+fn old_tmp(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(OLD_TMP);
+    name.into()
 }
 
 /// Puts a DLL or add-on into a game folder: a copy, not a hard link (a tool overwriting one game's dxgi.dll in place must
 /// not change every other game), whole or not there at all. A link of that name goes, never the file it leads to; the
 /// folder itself may be a link (a game moved to another drive).
 fn place(dst: &str, data: &[u8]) -> Result<(), Error> {
-    if Path::new(dst).is_symlink() {
-        std::fs::remove_file(dst)?;
+    if path(dst).is_symlink() {
+        std::fs::remove_file(path(dst))?;
     }
-    let folder = PathBuf::from(dirname(dst));
-    let folder = dk::fs::realpath(&std::path::absolute(&folder).unwrap_or(folder));
+    let folder = dk::fs::realpath(&absolute(path(&dirname(dst))));
     let options = WriteOptions {
         mode: Some(0o644),
         no_links: Some(true),
         ..Default::default()
     };
-    dk::fs::write_atomic(&folder.join(basename(dst)), Content::Bytes(data), &options)?;
+    dk::fs::write_atomic(
+        &folder.join(path(basename(dst))),
+        Content::Bytes(data),
+        &options,
+    )?;
     Ok(())
 }
 
@@ -857,7 +742,7 @@ fn crlf(text: &str) -> Vec<u8> {
 
 /// Writes one of the user's text files (a linked one where it leads to).
 fn write_text(dst: &str, data: &[u8]) -> Result<(), Error> {
-    dk::fs::write_atomic(Path::new(dst), Content::Bytes(data), &Default::default())?;
+    dk::fs::write_atomic(&path(dst), Content::Bytes(data), &Default::default())?;
     Ok(())
 }
 
@@ -867,60 +752,29 @@ pub fn autohdr_preset() -> String {
     format!("Techniques={techniques}\nTechniqueSorting={techniques}\n")
 }
 
-/// The entry Python shares with the manifest: written back whenever Python's would show there.
-struct Shared<'a> {
-    manifest: &'a mut Manifest,
-    key: String,
-    entry: Map<String, Value>,
-    stored: bool,
+/// Files about to be written into a game folder: what is recorded is the hash of the very bytes written, also when the
+/// source is replaced meanwhile.
+struct NewFile {
+    name: String,
+    sha256: String,
+    data: Vec<u8>,
 }
 
-impl Shared<'_> {
-    fn sync(&mut self) {
-        if self.stored {
-            self.manifest
-                .entries
-                .insert(self.key.clone(), Value::Object(self.entry.clone()));
-        }
-    }
-
-    /// `manifest.entries[appid] = entry`.
-    fn store(&mut self) {
-        self.stored = true;
-        self.sync();
-    }
-
-    fn save(&mut self) -> Result<(), Error> {
-        self.sync();
-        self.manifest.save()
-    }
-}
-
-/// Records files about to be written; `replacing` keeps the hash of one replaced until the write is done.
-fn record<'a>(entry: &mut Map<String, Value>, new: impl IntoIterator<Item = (&'a str, &'a str)>) {
-    // taken out of their place, which stays: the list keeps the order 1.x wrote
-    let mut part = |key: &str| match entry.get_mut(key).map(Value::take) {
-        Some(Value::Object(map)) => map,
-        _ => Map::new(),
-    };
-    let (mut files, mut replacing) = (part("files"), part("replacing"));
-    for (name, digest) in new {
-        if let Some(old) = files.insert(name.into(), json!(digest))
-            && old != json!(digest)
-        {
-            replacing.insert(name.into(), old);
-        }
-    }
-    entry.insert("files".into(), Value::Object(files));
-    if !replacing.is_empty() {
-        entry.insert("replacing".into(), Value::Object(replacing));
-    }
+/// What turning a game on does with the files of its build.
+#[derive(Default)]
+struct Plan {
+    /// ours to write
+    put: Vec<NewFile>,
+    /// there before us with the same bytes: they work, and stay when the game is turned off
+    theirs: Vec<String>,
+    /// moved out of the way first: the game's own compiler, too old for ReShade, or another ReShade
+    set_aside: Files,
 }
 
 /// Engine.ini to change: its path and the values to set.
 pub struct EngineIni {
     pub path: String,
-    pub values: Map<String, Value>,
+    pub values: IniValues,
 }
 
 /// What enable puts into a game.
@@ -929,35 +783,30 @@ pub struct Setup<'a> {
     pub exe: &'a str,
     pub api: &'a str,
     pub bits: u32,
-    /// {name in the game folder: file}, in Python's order
-    pub sources: Vec<(String, String)>,
+    pub sources: Sources,
     pub shaders_dir: &'a str,
     /// the game's Proton prefix when the API needs a Wine DLL override there
     pub prefix: &'a str,
     /// ReShadePreset.ini to start with when the game has none
     pub preset: Option<String>,
-    /// AutoHDR is on (its switch in ReShade.ini)
-    pub hdr: bool,
-    /// more ReShade.ini values (a RenoDX mod's), when given
-    pub settings: Option<Map<String, Value>>,
+    /// more ReShade.ini values (a RenoDX mod's)
+    pub settings: IniValues,
     pub engine_ini: Option<EngineIni>,
     /// the user asked for it: another ReShade in the place of ours is set aside
     pub replace: bool,
-    /// what the record also keeps: the choices made in the panel
-    pub choices: Map<String, Value>,
+    pub choices: Choices,
 }
 
-/// Whether a file with this hash is one we wrote: the last one, or the one before when a write was cut off.
-fn ours(entry: &Map<String, Value>, name: &str, digest: &str) -> bool {
-    ["files", "replacing"].iter().any(|k| {
-        let recorded = entry.get(*k).and_then(|f| f.get(name));
-        recorded.and_then(Value::as_str) == Some(digest)
-    })
+impl Setup<'_> {
+    /// The folder of the program, where the files go.
+    fn target(&self) -> String {
+        dirname(&join(&self.game.install_dir, self.exe))
+    }
 }
 
 fn wrap(what: &str, e: Error) -> Error {
     match e.is_os() {
-        true => error(format!("{what} ({})", e.shown())),
+        true => Error::refusal(format!("{what} ({})", e.shown())),
         false => e,
     }
 }
@@ -965,10 +814,11 @@ fn wrap(what: &str, e: Error) -> Error {
 /// Install ReShade for one game; when that fails, a game that was off is left as it was, and one whose file was already
 /// being set aside is turned off, which puts it back.
 pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
-    let key = setup.game.appid.to_string();
+    let appid = setup.game.appid;
+    manifest.may_change(appid, &setup.target())?;
     let on = |m: &Manifest| {
-        m.entry(&key)
-            .is_some_and(|e| e.get("enabled_at").is_some_and(values::truthy))
+        let entry = m.entries.get(&appid);
+        entry.is_some_and(|e| e.enabled_at.is_some())
     };
     let was_on = on(manifest);
     let result = turn_on(manifest, setup);
@@ -980,10 +830,13 @@ pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
     }
     if result.is_err()
         && !(was_on && on(manifest))
-        && manifest.entry(&key).is_some()
-        && let Err(e) = disable(manifest, &json!(setup.game.appid))
+        && manifest.entries.contains_key(&appid)
+        && let Err(e) = disable(manifest, appid)
     {
-        error!("enable {key}: not all undone, the next start tries again: {e}");
+        error!(
+            "enable {appid}: not all undone, the next start tries again: {}",
+            e.message()
+        );
     }
     result
 }
@@ -992,321 +845,320 @@ pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
 /// ReShade off there); when this fails, the game is off and has it back, unless it was refused before any change.
 pub fn set_up_again(manifest: &mut Manifest, setup: &Setup, build: &Path) -> Result<(), Error> {
     let appid = setup.game.appid;
-    let target = dirname(&join(&setup.game.install_dir, setup.exe));
     let (api, bits, replace) = (setup.api, setup.bits, setup.replace);
+    let target = setup.target();
+    manifest.may_change(appid, &target)?;
     check_dll(manifest, appid, &target, api, bits, build, replace)?;
-    turn_off(manifest, &json!(appid), Some((setup, &target)))?;
+    turn_off(manifest, appid, Some(setup))?;
     enable(manifest, setup)
 }
 
+/// The order matters: every step is in the list on disk before it happens, so one cut off anywhere can be undone.
 fn turn_on(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
-    let key = setup.game.appid.to_string();
-    let target = dirname(&join(&setup.game.install_dir, setup.exe));
-    let old = manifest.entry(&key).cloned();
-    if let Some(old) = old.as_ref().filter(|o| !o.is_empty())
-        && (old.get("target_dir") != Some(&json!(target))
-            || old.get("api") != Some(&json!(setup.api)))
+    let appid = setup.game.appid;
+    let target = setup.target();
+    let old = manifest.entries.get(&appid).cloned();
+    if let Some(old) = &old
+        && (old.target_dir != target || old.api != setup.api)
     {
-        return Err(error(
+        return Err(Error::refusal(
             "ReShade is set up for another executable or API here; turn it off first",
         ));
     }
-    let known = old.clone().unwrap_or_default();
-    // read once: what is recorded is the hash of the very bytes written, also when the file is replaced meanwhile
-    let mut want: Vec<(String, String, Vec<u8>)> = vec![];
-    for (name, src) in &setup.sources {
-        let data = std::fs::read(src)?;
-        want.push((name.clone(), dk::fs::sha256(&data), data));
+    let mut entry = old.unwrap_or_else(|| Entry::new(&setup.game.name, &target));
+    let plan = plan(manifest, &entry, setup, read_sources(&setup.sources)?)?;
+    entry.exe = setup.exe.to_owned();
+    entry.api = setup.api.to_owned();
+    entry.bits = setup.bits;
+    if !plan.theirs.is_empty() {
+        entry.theirs = plan.theirs;
     }
-    // the game's own compiler, too old for ReShade, or another ReShade: kept beside ours and put back on removal
-    let mut set_aside = vec![];
-    let dll = format!("{}.dll", setup.api);
-    let there = of_folder(manifest, &target);
-    let same_bits = of_bits(there.clone(), &json!(setup.bits));
-    let (mut keep, mut theirs) = (vec![], vec![]);
-    for (name, digest_wanted, data) in want {
-        let path = Path::new(&target).join(&name);
-        if !lexists(&path) {
-            keep.push((name, digest_wanted, data));
-            continue;
-        }
-        let digest = dk::fs::sha256_file(&path).ok(); // None: a dangling link left by another ReShade tool
-        let recorded = known.get("files").and_then(|f| f.get(&name)).is_some();
-        match &digest {
-            None if !recorded => {
-                keep.push((name, digest_wanted, data));
-                continue;
-            }
-            Some(digest) if ours(&known, &name, digest) => {
-                keep.push((name, digest_wanted, data));
-                continue;
-            }
-            Some(digest) if *digest == digest_wanted => {
-                theirs.push(name); // there before us: it works, and stays when the game is turned off
-                continue;
-            }
-            Some(digest) if put_there(&same_bits, &name, digest) => {
-                keep.push((name, digest_wanted, data)); // an older build of ours, from the folder's other entry
-                continue;
-            }
-            _ => {}
-        }
-        if name == COMPILER && digest.is_some() {
-            if sm51(&path)? {
-                continue; // the game's own compiler works for ReShade too
-            }
-            set_aside.push((name.clone(), digest.unwrap_or_default()));
-            keep.push((name, digest_wanted, data));
-            continue;
-        }
-        if name == dll
-            && let Some(digest) = digest
-        {
-            may_set_aside(&target, &name, &digest, &there, setup.replace)?;
-            if known
-                .get("theirs")
-                .and_then(Value::as_array)
-                .is_some_and(|t| t.contains(&json!(name)))
-            {
-                theirs.push(name.clone()); // until it is set aside
-            }
-            set_aside.push((name.clone(), digest));
-            keep.push((name, digest_wanted, data));
-            continue;
-        }
-        return Err(error(format!(
-            "{name} already exists in the game folder and is not ours (another ReShade or a mod?); leaving it alone"
-        )));
-    }
-    let want = keep;
-
-    let stored = old.is_some();
-    let entry = match old.filter(|o| !o.is_empty()) {
-        Some(old) => old,
-        None => {
-            let fresh = json!({"name": setup.game.name, "target_dir": target, "files": {}});
-            fresh.as_object().cloned().expect("an object")
-        }
-    };
-    let mut shared = Shared {
+    let mut change = Change {
         manifest,
-        key,
+        appid,
         entry,
-        stored,
     };
-    shared.entry.insert("exe".into(), json!(setup.exe));
-    shared.entry.insert("api".into(), json!(setup.api));
-    shared.entry.insert("bits".into(), json!(setup.bits));
-    if !theirs.is_empty() {
-        shared.entry.insert("theirs".into(), json!(theirs));
-    }
-    shared.sync();
-    if !setup.prefix.is_empty() && !shared.entry.get("wine").is_some_and(values::truthy) {
-        if prefix_in_use(setup.prefix) {
-            return Err(error(CLOSE_FIRST));
-        }
-        let name = basename(setup.exe);
-        let added = set_dll_override(setup.prefix, name, setup.api)
-            .map_err(|e| wrap("could not change the game's Wine settings", e))?;
-        if added {
-            // recorded before any file is copied, so a failure later can still be undone
-            shared.entry.insert(
-                "wine".into(),
-                json!({"prefix": setup.prefix, "exe": name, "dll": setup.api}),
-            );
-            shared.store();
-            shared.save()?;
-        }
-    }
-    let copied = (|| -> Result<(), Error> {
-        for (name, aside) in &set_aside {
-            let path = join(&target, name);
-            let backup = with_suffix(&path, BACKUP);
-            backup_free(&path, name, aside)?;
-            // recorded first: put back on removal even if the plugin stops right after the move
-            let backups = shared
-                .entry
-                .entry("backups")
-                .or_insert_with(|| Value::Object(Map::new()));
-            if let Value::Object(backups) = backups {
-                backups.insert(name.clone(), json!(aside));
-            }
-            if let Some(Value::Array(theirs)) = shared.entry.get_mut("theirs") {
-                theirs.retain(|t| t != name);
-            }
-            shared.entry.shift_remove("enabled_at"); // also in a game that was on: cut off here, finish puts it back
-            shared.store();
-            shared.save()?;
-            std::fs::rename(&path, &backup)?;
-        }
-        record(
-            &mut shared.entry,
-            want.iter().map(|(n, d, _)| (n.as_str(), d.as_str())),
-        );
-        shared.store();
-        shared.save()?; // before the first file exists, so a crash can still be undone
-        for (name, _, data) in &want {
-            place(&join(&target, name), data)?;
-        }
-        shared.entry.shift_remove("replacing");
-        let ini = join(&target, INI);
-        let text = match Path::new(&ini).exists() {
-            true => {
-                let data = std::fs::read(&ini)?;
-                let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data);
-                let text = String::from_utf8_lossy(data).into_owned();
-                Some(text.replace("\r\n", "\n").replace('\r', "\n"))
-            }
-            false => None,
-        };
-        let mut updated = match &text {
-            None => ini_text(setup.shaders_dir),
-            Some(text) => with_shader_paths(text, setup.shaders_dir),
-        };
-        if setup.hdr {
-            updated = with_hdr(&updated);
-        }
-        if let Some(settings) = setup.settings.as_ref().filter(|s| !s.is_empty()) {
-            updated = with_values(&updated, settings);
-        }
-        if text
-            .as_ref()
-            .is_none_or(|t| updated.replace("\r\n", "\n") != t.replace("\r\n", "\n"))
-        {
-            write_text(&ini, &crlf(&updated))?;
-        }
-        let preset_path = join(&target, PRESET);
-        if let Some(preset) = setup.preset.as_ref().filter(|p| !p.is_empty())
-            && !Path::new(&preset_path).exists()
-        {
-            // recorded like a DLL: turning the feature off removes it again, unless the user's edits made it theirs
-            let data = crlf(preset);
-            record(
-                &mut shared.entry,
-                [(PRESET, dk::fs::sha256(&data).as_str())],
-            );
-            shared.save()?;
-            write_text(&preset_path, &data)?;
-        }
-        Ok(())
-    })();
-    copied.map_err(|e| wrap("could not write to the game folder", e))?;
-    if let Some(engine_ini) = &setup.engine_ini
-        && !shared.entry.get("engine_ini").is_some_and(values::truthy)
-    {
-        shared.store();
-        set_engine_ini(&mut shared, &engine_ini.path, &engine_ini.values)
-            .map_err(|e| wrap("could not change the game's Engine.ini", e))?;
-    }
-    shared
-        .entry
-        .insert("enabled_at".into(), json!(dk::time::now_iso()));
-    for (k, v) in &setup.choices {
-        shared.entry.insert(k.clone(), v.clone());
-    }
-    shared.store();
-    shared.save()
+    change.override_dll(setup)?;
+    change
+        .set_aside(&plan.set_aside)
+        .and_then(|()| change.put_files(&plan.put))
+        .and_then(|()| write_reshade_ini(&target, setup))
+        .and_then(|()| change.write_first_preset(setup))
+        .map_err(|e| wrap("could not write to the game folder", e))?;
+    change
+        .change_engine_ini(setup)
+        .map_err(|e| wrap("could not change the game's Engine.ini", e))?;
+    change.entry.turned_on(&setup.choices);
+    change.save()
 }
 
-/// Our values in the game's Engine.ini, the file then read-only as the RenoDX list asks (the game would write it
-/// back); the original set aside beside it, recorded before anything changes.
-fn set_engine_ini(
-    shared: &mut Shared,
-    path: &str,
-    values: &Map<String, Value>,
-) -> Result<(), Error> {
-    let (data, mode) = match std::fs::read(path) {
-        Ok(data) => {
-            let mode = mode_of(Path::new(path))?;
-            (Some(data), Some(mode))
+fn read_sources(sources: &Sources) -> Result<Vec<NewFile>, Error> {
+    let read = |(name, src): &(String, PathBuf)| {
+        let data = std::fs::read(src)?;
+        Ok(NewFile {
+            name: name.clone(),
+            sha256: dk::fs::sha256(&data),
+            data,
+        })
+    };
+    sources.iter().map(read).collect()
+}
+
+/// Sorts a build's files by what is in their places now; refused when one of them is nothing the plugin may touch.
+/// `known` is the game's entry, an empty one when it is off.
+fn plan(
+    manifest: &Manifest,
+    known: &Entry,
+    setup: &Setup,
+    new: Vec<NewFile>,
+) -> Result<Plan, Error> {
+    let target = &known.target_dir;
+    let dll = format!("{}.dll", setup.api);
+    let there = of_folder(manifest, target);
+    let same_bits = of_bits(there.clone(), setup.bits);
+    let mut plan = Plan::default();
+    for file in new {
+        let name = &file.name;
+        let place = path(target).join(name);
+        if !lexists(&place) {
+            plan.put.push(file);
+            continue;
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, None),
-        Err(e) => return Err(e.into()),
-    };
-    let bytes = data.as_deref().unwrap_or(&[]);
-    // written back as it was read: Unreal Engine saves a config with non-ASCII text in UTF-16, else UTF-8
-    let encoding = if bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff") {
-        "utf-16"
-    } else if bytes.starts_with(b"\xef\xbb\xbf") {
-        "utf-8-sig"
-    } else {
-        "utf-8"
-    };
-    let text = decode(bytes, encoding);
-    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let new = encode(
-        &with_values(&text.replace("\r\n", "\n"), values).replace('\n', eol),
-        encoding,
-    );
-    let backup = with_suffix(path, BACKUP);
-    if let Some(data) = &data
-        && lexists(Path::new(&backup))
-        && dk::fs::sha256_file(Path::new(&backup))? != dk::fs::sha256(data)
-    {
-        return Err(error(format!(
-            "{ENGINE_INI}{BACKUP} in the game's settings is not its {ENGINE_INI}; leaving both alone"
-        )));
+        let Ok(found) = dk::fs::sha256_file(&place) else {
+            if !known.files.contains_key(name) {
+                plan.put.push(file); // a dangling link left by another ReShade tool
+                continue;
+            }
+            return Err(not_ours(name));
+        };
+        if known.wrote(name, &found) {
+            plan.put.push(file);
+        } else if found == file.sha256 {
+            plan.theirs.push(file.name);
+        } else if put_there(&same_bits, name, &found) {
+            plan.put.push(file); // an older build of ours, from the folder's other entry
+        } else if name == COMPILER {
+            if !sm51(&place)? {
+                plan.set_aside.insert(name.clone(), found);
+                plan.put.push(file);
+            } // else the game's own compiler works for ReShade too
+        } else if *name == dll {
+            may_set_aside(target, name, &found, &there, setup.replace)?;
+            if known.theirs.contains(name) {
+                plan.theirs.push(name.clone()); // until it is set aside
+            }
+            plan.set_aside.insert(name.clone(), found);
+            plan.put.push(file);
+        } else {
+            return Err(not_ours(name));
+        }
     }
-    shared.entry.insert(
-        "engine_ini".into(),
-        json!({"path": path, "existed": data.is_some(), "mode": mode, "sha256": dk::fs::sha256(&new)}),
-    );
-    shared.save()?;
-    if data.is_some() {
-        copy2(Path::new(path), Path::new(&backup))?;
+    Ok(plan)
+}
+
+fn not_ours(name: &str) -> Error {
+    Error::refusal(format!(
+        "{name} already exists in the game folder and is not ours (another ReShade or a mod?); leaving it alone"
+    ))
+}
+
+/// A game being turned on, with its entry as it will be in the list.
+struct Change<'a> {
+    manifest: &'a mut Manifest,
+    appid: u64,
+    entry: Entry,
+}
+
+impl Change<'_> {
+    fn save(&mut self) -> Result<(), Error> {
+        self.manifest.record(self.appid, &mut self.entry)
     }
-    let options = WriteOptions {
-        mode: Some(0o444),
-        ..Default::default()
+
+    /// The Wine setting for an API that Proton does not load from the game folder by itself.
+    fn override_dll(&mut self, setup: &Setup) -> Result<(), Error> {
+        if setup.prefix.is_empty() || self.entry.wine.is_some() {
+            return Ok(());
+        }
+        if prefix_in_use(setup.prefix) {
+            return Err(Error::refusal(CLOSE_FIRST));
+        }
+        let exe = basename(setup.exe);
+        let added = set_dll_override(setup.prefix, exe, setup.api)
+            .map_err(|e| wrap("could not change the game's Wine settings", e))?;
+        if !added {
+            return Ok(());
+        }
+        // recorded before any file is copied, so a failure later can still be undone
+        self.entry.wine = Some(Wine {
+            prefix: setup.prefix.to_owned(),
+            exe: exe.to_owned(),
+            dll: setup.api.to_owned(),
+        });
+        self.save()
+    }
+
+    fn set_aside(&mut self, files: &Files) -> Result<(), Error> {
+        for (name, sha256) in files {
+            let file = join(&self.entry.target_dir, name);
+            backup_free(&file, name, sha256)?;
+            // recorded first: put back on removal even if the plugin stops right after the move
+            self.entry.backups.insert(name.clone(), sha256.clone());
+            self.entry.theirs.retain(|t| t != name);
+            self.entry.enabled_at = None; // also in a game that was on: cut off here, finish puts it back
+            self.save()?;
+            std::fs::rename(path(&file), backup_of(&file))?;
+        }
+        Ok(())
+    }
+
+    fn put_files(&mut self, files: &[NewFile]) -> Result<(), Error> {
+        for file in files {
+            self.entry.will_write(&file.name, &file.sha256);
+        }
+        self.save()?; // before the first file exists, so a crash can still be undone
+        for file in files {
+            place(&join(&self.entry.target_dir, &file.name), &file.data)?;
+        }
+        self.entry.replacing.clear();
+        Ok(())
+    }
+
+    /// Recorded like a DLL: turning the feature off removes it again, unless the user's edits made it theirs.
+    fn write_first_preset(&mut self, setup: &Setup) -> Result<(), Error> {
+        let file = join(&self.entry.target_dir, PRESET);
+        let Some(preset) = setup.preset.as_ref().filter(|_| !path(&file).exists()) else {
+            return Ok(());
+        };
+        let data = crlf(preset);
+        self.entry.will_write(PRESET, &dk::fs::sha256(&data));
+        self.save()?;
+        write_text(&file, &data)
+    }
+
+    /// Our values in the game's Engine.ini, the file then read-only as the RenoDX list asks (the game would write it
+    /// back); the original set aside beside it, recorded before anything changes.
+    fn change_engine_ini(&mut self, setup: &Setup) -> Result<(), Error> {
+        let Some(ini) = &setup.engine_ini else {
+            return Ok(());
+        };
+        if self.entry.engine_ini.is_some() {
+            return Ok(());
+        }
+        self.manifest.entries.insert(self.appid, self.entry.clone()); // all files are in place, whatever comes of this
+        let file = path(&ini.path);
+        let (data, mode) = match std::fs::read(&file) {
+            Ok(data) => (Some(data), Some(mode_of(&file)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, None),
+            Err(e) => return Err(e.into()),
+        };
+        let bytes = data.as_deref().unwrap_or(&[]);
+        let encoding = Encoding::of(bytes);
+        let text = encoding.decode(bytes);
+        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let new = with_values(&text.replace("\r\n", "\n"), &ini.values).replace('\n', eol);
+        let new = encoding.encode(&new);
+        let backup = backup_of(&ini.path);
+        if let Some(data) = &data
+            && lexists(&backup)
+            && dk::fs::sha256_file(&backup)? != dk::fs::sha256(data)
+        {
+            return Err(Error::refusal(format!(
+                "{ENGINE_INI}{BACKUP} in the game's settings is not its {ENGINE_INI}; leaving both alone"
+            )));
+        }
+        self.entry.engine_ini = Some(IniRecord {
+            path: ini.path.clone(),
+            existed: Some(data.is_some()),
+            mode,
+            sha256: dk::fs::sha256(&new),
+        });
+        self.save()?;
+        if data.is_some() {
+            copy2(&file, &backup)?;
+        }
+        let options = WriteOptions {
+            mode: Some(0o444),
+            ..Default::default()
+        };
+        dk::fs::write_atomic(&file, Content::Bytes(&new), &options)?;
+        Ok(())
+    }
+}
+
+/// ReShade.ini next to the game: a new one, or the one there with our shader folders and the values asked for.
+fn write_reshade_ini(target: &str, setup: &Setup) -> Result<(), Error> {
+    let ini = join(target, INI);
+    let text = match path(&ini).exists() {
+        true => {
+            let data = std::fs::read(path(&ini))?;
+            let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data);
+            let text = String::from_utf8_lossy(data).into_owned();
+            Some(text.replace("\r\n", "\n").replace('\r', "\n"))
+        }
+        false => None,
     };
-    dk::fs::write_atomic(Path::new(path), Content::Bytes(&new), &options)?;
+    let mut updated = match &text {
+        None => ini_text(setup.shaders_dir),
+        Some(text) => with_shader_paths(text, setup.shaders_dir),
+    };
+    if setup.choices.autohdr {
+        updated = with_hdr(&updated);
+    }
+    if !setup.settings.is_empty() {
+        updated = with_values(&updated, &setup.settings);
+    }
+    if text.is_none_or(|text| updated != text) {
+        write_text(&ini, &crlf(&updated))?;
+    }
     Ok(())
 }
 
 /// Put the game's Engine.ini back as it was, while it is still what we wrote.
-fn undo_engine_ini(entry: &mut Map<String, Value>, kept: &mut Vec<String>) -> Result<(), Error> {
-    let Some(ini) = entry
-        .get("engine_ini")
-        .filter(|i| values::truthy(i))
-        .cloned()
-    else {
+fn undo_engine_ini(entry: &mut Entry, kept: &mut Vec<String>) -> Result<(), Error> {
+    let Some(ini) = entry.engine_ini.clone() else {
         return Ok(());
     };
-    let path = ini["path"].as_str().unwrap_or("").to_owned();
-    let backup = with_suffix(&path, BACKUP);
-    let current = match Path::new(&path).is_file() {
-        true => Some(dk::fs::sha256_file(Path::new(&path))?),
+    let Some(existed) = ini
+        .existed
+        .filter(|_| !ini.path.is_empty() && !ini.sha256.is_empty())
+    else {
+        // a damaged record: whose file it is cannot be told, so it and the original beside it stay
+        kept.push(ENGINE_INI.into());
+        entry.engine_ini = None;
+        return Ok(());
+    };
+    let (file, backup) = (path(&ini.path), backup_of(&ini.path));
+    let current = match file.is_file() {
+        true => Some(dk::fs::sha256_file(&file)?),
         false => None,
     };
-    let field = |k: &str| ini.get(k).cloned().ok_or_else(|| key_error(k));
-    let ours = ini["sha256"].as_str().map(str::to_owned);
     // what a kill left beside it
-    let _ = std::fs::remove_file(with_suffix(&backup, OLD_TMP));
-    let _ = dk::fs::sweep_temp(Path::new(&dirname(&path)));
-    let original = dk::fs::sha256_file(Path::new(&backup)).ok();
+    let _ = std::fs::remove_file(old_tmp(&backup));
+    let _ = dk::fs::sweep_temp(&path(&dirname(&ini.path)));
+    let original = dk::fs::sha256_file(&backup).ok();
+    let changed = current.as_ref().is_some_and(|c| *c != ini.sha256);
     let untouched = match &original {
         Some(original) => current.as_ref() == Some(original),
-        None => values::truthy(&field("existed")?),
+        None => existed,
     };
-    if current.is_some() && current != ours && untouched {
+    if changed && untouched {
         // the write failed or was cut off before it
         if original.is_some() {
             std::fs::remove_file(&backup)?;
         }
-    } else if current.is_some() && current != ours {
+    } else if changed {
         kept.push(ENGINE_INI.into()); // changed since: the user's now (the original stays beside it)
-    } else if values::truthy(&field("existed")?) && Path::new(&backup).is_file() {
+    } else if existed && backup.is_file() {
         if current.is_some() {
-            chmod(Path::new(&path), 0o644)?; // ours is read-only, which Windows will not replace
+            chmod(&file, 0o644)?; // ours is read-only, which Windows will not replace
         }
-        std::fs::rename(&backup, &path)?;
-        let mode = field("mode")?.as_u64().map_or(0o644, |m| m as u32);
-        chmod(Path::new(&path), mode)?;
-    } else if current.is_some() && !values::truthy(&field("existed")?) {
-        chmod(Path::new(&path), 0o644)?;
-        std::fs::remove_file(&path)?;
+        std::fs::rename(&backup, &file)?;
+        chmod(&file, ini.mode.unwrap_or(0o644))?;
+    } else if current.is_some() && !existed {
+        chmod(&file, 0o644)?;
+        std::fs::remove_file(&file)?;
     }
-    entry.shift_remove("engine_ini");
+    entry.engine_ini = None;
     Ok(())
 }
 
@@ -1321,30 +1173,31 @@ pub struct Refreshed {
     pub left: Vec<String>,
 }
 
-/// Bring every game's files up to a new build. `sources_for(entry)` gives {name: file}. Only files that are still ours are replaced, so nothing the user
-/// put there is touched; a running game keeps the DLL it loaded.
+/// Bring every game's files up to a new build. Only files that are still ours are replaced, so nothing the user put
+/// there is touched; a running game keeps the DLL it loaded.
 pub fn refresh(
     manifest: &mut Manifest,
-    sources_for: impl Fn(&Map<String, Value>) -> Result<Vec<(String, String)>, Error>,
+    sources_for: impl Fn(&Entry) -> Result<Sources, Error>,
 ) -> Refreshed {
     let mut done = Refreshed::default();
-    let keys: Vec<String> = manifest.entries.keys().cloned().collect();
-    for key in keys {
-        let entry = manifest.entry(&key).cloned().unwrap_or_default();
-        let result = sources_for(&entry).and_then(|s| refresh_game(manifest, &key, &s));
+    let games: Vec<u64> = manifest.entries.keys().copied().collect();
+    for appid in games {
+        let entry = manifest.entries[&appid].clone();
+        let result = manifest
+            .may_change(appid, &entry.target_dir)
+            .and_then(|()| sources_for(&entry))
+            .and_then(|sources| refresh_game(manifest, appid, &sources));
         match result {
             Ok((changed, left)) => {
                 done.updated += usize::from(changed);
                 if left {
-                    warn!("refresh {key}: its ReShade DLL is not ours, left alone");
-                    done.left
-                        .push(entry.get("name").map_or(key, values::str_of));
+                    warn!("refresh {appid}: its ReShade DLL is not ours, left alone");
+                    done.left.push(entry.name);
                 }
             }
             Err(e) => {
-                error!("refresh {key}: {e}");
-                let name = entry.get("name").map_or(key, values::str_of);
-                done.failed.push(format!("{name} ({})", e.shown()));
+                error!("refresh {appid}: {}", e.message());
+                done.failed.push(format!("{} ({})", entry.name, e.shown()));
             }
         }
     }
@@ -1354,63 +1207,56 @@ pub fn refresh(
 /// Whether the game got new files, and whether its ReShade DLL was left alone as not ours.
 fn refresh_game(
     manifest: &mut Manifest,
-    key: &str,
-    sources: &[(String, String)],
+    appid: u64,
+    sources: &Sources,
 ) -> Result<(bool, bool), Error> {
-    let mut entry = manifest.entry(key).cloned().unwrap_or_default();
-    let target = entry["target_dir"].as_str().unwrap_or("").to_owned();
-    let dll = format!("{}.dll", text_field(&entry, "api")?);
-    let bits = entry.get("bits").cloned().unwrap_or_default();
-    let there = of_bits(of_folder(manifest, &target), &bits); // the folder's other entry may have put a newer one there
+    let before = manifest.entries[&appid].clone();
+    let mut entry = before.clone();
+    let target = entry.target_dir.clone();
+    let dll = format!("{}.dll", entry.api);
+    let there = of_bits(of_folder(manifest, &target), entry.bits); // the folder's other entry may have put a newer one there
     let build = sources.iter().find(|(name, _)| *name == dll);
-    let left = dk::fs::sha256_file(Path::new(&join(&target, &dll))).is_ok_and(|found| {
+    let left = dk::fs::sha256_file(&path(&join(&target, &dll))).is_ok_and(|found| {
         !put_there(&there, &dll, &found)
             && build.is_some_and(|(_, src)| {
-                dk::fs::sha256_file(Path::new(src)).is_ok_and(|wanted| wanted != found)
+                dk::fs::sha256_file(src).is_ok_and(|wanted| wanted != found)
             })
     });
     let mut new = vec![];
     for (name, src) in sources {
-        let recorded = entry.get("files").and_then(|f| f.get(name)).cloned();
-        let Some(recorded) = recorded.filter(values::truthy) else {
+        let recorded = entry.files.get(name).filter(|sha256| !sha256.is_empty());
+        let Some(recorded) = recorded else {
             continue;
         };
         let data = std::fs::read(src)?;
-        let digest = dk::fs::sha256(&data);
-        if recorded == json!(digest) && entry.get("replacing").is_none() {
+        let sha256 = dk::fs::sha256(&data);
+        if *recorded == sha256 && entry.replacing.is_empty() {
             continue;
         }
-        if !Path::new(&target).is_dir() {
-            return Err(error("its folder is not available"));
+        if !path(&target).is_dir() {
+            return Err(Error::refusal("its folder is not available"));
         }
-        let path = join(&target, name);
-        let found = dk::fs::sha256_file(Path::new(&path)).ok();
-        if found.is_some_and(|f| f == digest || put_there(&there, name, &f)) {
-            new.push((name.clone(), digest, data));
+        let found = dk::fs::sha256_file(&path(&join(&target, name))).ok();
+        if found.is_some_and(|f| f == sha256 || put_there(&there, name, &f)) {
+            let name = name.clone();
+            new.push(NewFile { name, sha256, data });
         }
     }
     if new.is_empty() {
         return Ok((false, left));
     }
-    record(
-        &mut entry,
-        new.iter().map(|(n, d, _)| (n.as_str(), d.as_str())),
-    );
-    let before = manifest
-        .entries
-        .insert(key.into(), Value::Object(entry.clone()));
-    if let Err(e) = manifest.save() {
-        manifest
-            .entries
-            .insert(key.into(), before.expect("was there"));
+    for file in &new {
+        entry.will_write(&file.name, &file.sha256);
+    }
+    if let Err(e) = manifest.record(appid, &mut entry) {
+        manifest.entries.insert(appid, before);
         return Err(e);
     }
-    for (name, _, data) in &new {
-        place(&join(&target, name), data)?;
+    for file in &new {
+        place(&join(&target, &file.name), &file.data)?;
     }
-    entry.shift_remove("replacing");
-    manifest.entries.insert(key.into(), Value::Object(entry));
-    manifest.save()?;
+    entry.replacing.clear();
+    manifest.record(appid, &mut entry)?;
     Ok((true, left))
 }
 
@@ -1421,29 +1267,23 @@ pub fn finish(manifest: &mut Manifest) -> Vec<String> {
     if !manifest.problem.is_empty() {
         return names;
     }
-    let keys: Vec<String> = manifest.entries.keys().cloned().collect();
-    for key in keys {
-        let entry = manifest.entry(&key).cloned().unwrap_or_default();
-        let target = entry
-            .get("target_dir")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if !Path::new(target).is_dir() {
+    let games: Vec<u64> = manifest.entries.keys().copied().collect();
+    for appid in games {
+        let entry = manifest.entries[&appid].clone();
+        let folder = path(&entry.target_dir);
+        if !folder.is_dir() {
             continue; // an SD card that is out: at a start with it in
         }
-        let files = entry.get("files").and_then(Value::as_object);
-        let files = files.into_iter().flatten().map(|(n, _)| n.as_str());
-        for name in files.chain([INI, PRESET]) {
-            let _ = std::fs::remove_file(join(target, &with_suffix(name, OLD_TMP)));
+        for name in entry.files.keys().map(String::as_str).chain([INI, PRESET]) {
+            let _ = std::fs::remove_file(old_tmp(&folder.join(name)));
         }
-        if let Err(e) = dk::fs::sweep_temp(Path::new(target)) {
-            warn!("leftover temp files in {target}: {e}");
+        if let Err(e) = dk::fs::sweep_temp(&folder) {
+            warn!("leftover temp files in {}: {e}", folder.display());
         }
-        if !entry.get("enabled_at").is_some_and(values::truthy) {
-            let appid = serde_json::from_str(&key).unwrap_or(json!(key)); // a number, as the panel gives it
-            match disable(manifest, &appid) {
-                Ok(_) => names.push(entry.get("name").map_or(key, values::str_of)),
-                Err(e) => warn!("{key} is still half turned on: {e}"),
+        if entry.enabled_at.is_none() {
+            match disable(manifest, appid) {
+                Ok(_) => names.push(entry.name),
+                Err(e) => warn!("{appid} is still half turned on: {}", e.message()),
             }
         }
     }
@@ -1451,243 +1291,206 @@ pub fn finish(manifest: &mut Manifest) -> Vec<String> {
 }
 
 /// Remove what we installed. Returns the files left because they changed.
-pub fn disable(manifest: &mut Manifest, appid: &Value) -> Result<Vec<String>, Error> {
+pub fn disable(manifest: &mut Manifest, appid: u64) -> Result<Vec<String>, Error> {
     turn_off(manifest, appid, None)
 }
 
-/// `again`: what the game is set up with right after this, and the folder. In the same folder the files set aside stay
-/// so, in an entry that is not on yet: `enable` goes on from it, or puts them back when it fails.
+/// `again`: what the game is set up with right after this. In the same folder the files set aside stay so, in an entry
+/// that is not on yet: `enable` goes on from it, or puts them back when it fails.
 fn turn_off(
     manifest: &mut Manifest,
-    appid: &Value,
-    again: Option<(&Setup, &str)>,
+    appid: u64,
+    again: Option<&Setup>,
 ) -> Result<Vec<String>, Error> {
-    let Some(key) = manifest.key(appid)? else {
+    let entry = manifest.entries.get(&appid).cloned();
+    manifest.may_change(appid, entry.as_ref().map_or("", |e| &e.target_dir))?;
+    let Some(mut entry) = entry else {
         return Ok(vec![]);
     };
-    let mut entry = manifest.entry(&key).cloned().unwrap_or_default();
-    let target_dir = text_field(&entry, "target_dir")?.to_owned();
-    if !Path::new(&target_dir).is_dir() {
+    if !path(&entry.target_dir).is_dir() {
         if !gone(&entry) {
             // an SD card taken out: forgetting the game would orphan its files
-            return Err(error(
+            return Err(Error::refusal(
                 "the game's folder is not available (is its SD card in?); nothing was changed",
             ));
         }
-        forget(manifest, &key)?; // uninstalled or deleted: nothing of ours is left there
+        forget(manifest, appid)?; // uninstalled or deleted: nothing of ours is left there
         return Ok(vec![]);
     }
-    if let Some(wine) = entry.get("wine").filter(|w| values::truthy(w)).cloned() {
+    if let Some(wine) = &entry.wine {
         // first: refused or failed, nothing else is changed either
-        let field = |k: &str| wine.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-        if prefix_in_use(&field("prefix")) {
-            return Err(error(CLOSE_FIRST));
+        if prefix_in_use(&wine.prefix) {
+            return Err(Error::refusal(CLOSE_FIRST));
         }
-        remove_dll_override(&field("prefix"), &field("exe"), &field("dll"))
+        remove_dll_override(&wine.prefix, &wine.exe, &wine.dll)
             .map_err(|e| wrap("could not change the game's Wine settings", e))?;
-        entry.shift_remove("wine");
-        manifest
-            .entries
-            .insert(key.clone(), Value::Object(entry.clone()));
-        manifest.save()?;
+        entry.wine = None;
+        manifest.record(appid, &mut entry)?;
     }
     // off from here on: cut off before the end, the next start goes on (finish)
-    entry.shift_remove("enabled_at");
-    manifest
-        .entries
-        .insert(key.clone(), Value::Object(entry.clone()));
-    let _ = manifest.save(); // a full disk does not keep a game on; the save at the end tells
-    let mut kept: Vec<String> = entry
-        .get("theirs")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|n| Path::new(&target_dir).join(n).exists())
-        .filter(|n| !another_put(manifest, &key, &target_dir, n))
-        .map(str::to_owned)
+    entry.enabled_at = None;
+    let _ = manifest.record(appid, &mut entry); // a full disk does not keep a game on; the save at the end tells
+    let folder = path(&entry.target_dir);
+    let theirs = entry.theirs.iter();
+    let mut kept: Vec<String> = theirs
+        .filter(|name| folder.join(name).exists())
+        .filter(|name| !another_put(manifest, appid, &entry.target_dir, name))
+        .cloned()
         .collect();
-    let mut backups = entry
-        .get("backups")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let mut files = entry
-        .get("files")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let again = again.filter(|(_, target)| *target == target_dir && !backups.is_empty());
-    let held = again.map(|_| std::mem::take(&mut backups));
-    hand_over(manifest, &key, &target_dir, &mut files, &mut backups);
-    for name in files.keys() {
-        let path = Path::new(&target_dir).join(name);
-        let result = (|| -> Result<(), Error> {
-            if !path.exists() {
-                return Ok(());
-            }
-            let current = dk::fs::sha256_file(&path)?;
-            if ours(&entry, name, &current) {
-                std::fs::remove_file(&path)?;
-            } else if entry.get("backups").and_then(|b| b.get(name)) != Some(&json!(current)) {
-                kept.push(name.clone()); // else the game's own is back: handled below
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            kept.push(name.clone());
-        }
+    let (mut files, mut backups) = (entry.files.clone(), entry.backups.clone());
+    let again = again.filter(|setup| setup.target() == entry.target_dir && !backups.is_empty());
+    let held = again.map(|setup| (setup, std::mem::take(&mut backups)));
+    hand_over(manifest, appid, &entry.target_dir, &mut files, &mut backups);
+    take_out(&entry, &files, &mut kept);
+    put_back(&folder, &backups, &mut kept);
+    if undo_engine_ini(&mut entry, &mut kept).is_err() {
+        kept.push(ENGINE_INI.into());
     }
-    for (name, digest) in &backups {
-        let path = Path::new(&target_dir).join(name);
-        let backup = PathBuf::from(with_suffix(&s(&path), BACKUP));
-        let result = (|| -> Result<(), Error> {
-            if !lexists(&backup) {
-                return Ok(());
-            }
-            if !lexists(&path) {
-                std::fs::rename(&backup, &path)?;
-            } else if Some(dk::fs::sha256_file(&path)?.as_str()) == digest.as_str() {
-                std::fs::remove_file(&backup)?; // the game put its own back (an update, Steam's file check)
-            } else {
-                kept.push(format!("{name}{BACKUP}"));
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            kept.push(format!("{name}{BACKUP}"));
-        }
-    }
-    match undo_engine_ini(&mut entry, &mut kept) {
-        Ok(()) => {}
-        Err(e) if e.is_os() => kept.push(ENGINE_INI.into()),
-        Err(e) => return Err(e),
-    }
-    if let (Some((setup, _)), Some(held)) = (again, held) {
-        let entry = json!({"name": setup.game.name, "target_dir": target_dir, "files": {}, "exe": setup.exe,
-                           "api": setup.api, "bits": setup.bits, "backups": held});
+    if let Some((setup, held)) = held {
+        let mut next = Entry::new(&setup.game.name, &entry.target_dir);
+        next.exe = setup.exe.to_owned();
+        next.api = setup.api.to_owned();
+        next.bits = setup.bits;
+        next.backups = held;
         // saved by `enable` before it writes a file; until then the list on disk still says how to undo the old set-up
-        manifest.entries.insert(key, entry);
+        manifest.entries.insert(appid, next);
         return Ok(kept);
     }
     // ReShade.log stays with ReShade.ini: it is what tells why ReShade did not work, often the reason to turn it off
-    manifest.entries.shift_remove(&key);
+    manifest.entries.shift_remove(&appid);
     manifest.save()?;
     Ok(kept)
 }
 
+/// Deletes those of `files` that are still what we wrote.
+fn take_out(entry: &Entry, files: &Files, kept: &mut Vec<String>) {
+    for name in files.keys() {
+        let file = path(&entry.target_dir).join(name);
+        let taken = || -> Result<bool, Error> {
+            if !file.exists() {
+                return Ok(true);
+            }
+            let current = dk::fs::sha256_file(&file)?;
+            if entry.wrote(name, &current) {
+                std::fs::remove_file(&file)?;
+                return Ok(true);
+            }
+            Ok(entry.backups.get(name) == Some(&current)) // the game's own is back: `put_back` sees to it
+        };
+        if !taken().unwrap_or(false) {
+            kept.push(name.clone());
+        }
+    }
+}
+
+/// Puts back what was set aside, where the place is free.
+fn put_back(folder: &Path, backups: &Files, kept: &mut Vec<String>) {
+    for (name, sha256) in backups {
+        let file = folder.join(name);
+        let backup = folder.join(format!("{name}{BACKUP}"));
+        let done = || -> Result<bool, Error> {
+            if !lexists(&backup) {
+                return Ok(true);
+            }
+            if !lexists(&file) {
+                std::fs::rename(&backup, &file)?;
+                return Ok(true);
+            }
+            let own = dk::fs::sha256_file(&file)? == *sha256;
+            if own {
+                std::fs::remove_file(&backup)?; // the game put its own back (an update, Steam's file check)
+            }
+            Ok(own)
+        };
+        if !done().unwrap_or(false) {
+            kept.push(format!("{name}{BACKUP}"));
+        }
+    }
+}
+
 /// Whether a file that was there before this game was turned on is another entry's, so ours and not the user's.
-fn another_put(manifest: &Manifest, key: &str, target_dir: &str, name: &str) -> bool {
-    manifest.entries.iter().any(|(k, other)| {
-        k != key
-            && other.get("target_dir").and_then(Value::as_str) == Some(target_dir)
-            && other.get("files").and_then(|f| f.get(name)).is_some()
-    })
+fn another_put(manifest: &Manifest, appid: u64, target_dir: &str, name: &str) -> bool {
+    let mut others = manifest.entries.iter().filter(|(id, _)| **id != appid);
+    others.any(|(_, other)| other.target_dir == target_dir && other.files.contains_key(name))
 }
 
 /// Files another entry for the same folder also uses (a Steam game and a shortcut to its executable) stay, and become
 /// that entry's: the last one turned off removes them and puts back what was set aside.
 fn hand_over(
     manifest: &mut Manifest,
-    key: &str,
+    appid: u64,
     target_dir: &str,
-    files: &mut Map<String, Value>,
-    backups: &mut Map<String, Value>,
+    files: &mut Files,
+    backups: &mut Files,
 ) {
-    for (_, other) in manifest.entries.iter_mut().filter(|(k, _)| *k != key) {
-        let Some(other) = other.as_object_mut() else {
-            continue;
-        };
-        if other.get("target_dir").and_then(Value::as_str) != Some(target_dir) {
-            continue;
-        }
-        let hdr = other.get("autohdr").is_some_and(values::truthy);
-        files.retain(|name, digest| {
-            let found = other.get("theirs").and_then(Value::as_array);
-            let found = found.is_some_and(|t| t.contains(&json!(name)));
-            let own = other.get("files").and_then(|f| f.get(name)).is_some();
-            if !(found || own || (hdr && name == PRESET)) {
+    let folder = path(target_dir);
+    let others = manifest.entries.iter_mut();
+    for (_, other) in others.filter(|(id, e)| **id != appid && e.target_dir == target_dir) {
+        files.retain(|name, sha256| {
+            let used = other.theirs.contains(name)
+                || other.files.contains_key(name)
+                || (other.choices.autohdr && name == PRESET);
+            if !used {
                 return true;
             }
-            if let Some(Value::Array(theirs)) = other.get_mut("theirs") {
-                theirs.retain(|t| t != name);
-            }
-            let path = Path::new(target_dir).join(name);
-            if backups.contains_key(name) && !lexists(&path) {
+            other.theirs.retain(|t| t != name);
+            let file = folder.join(name);
+            if backups.contains_key(name) && !lexists(&file) {
                 return true; // a replacement that failed: the file set aside goes back, and the other's page tells
             }
             // of two records the one of the file that is there now
-            let current = dk::fs::sha256_file(&path).is_ok_and(|d| *digest == json!(d));
-            for (part, value, newer) in [
-                ("files", Some(&*digest), current),
-                ("backups", backups.get(name), false),
-            ] {
-                let Some(value) = value.cloned() else {
-                    continue;
-                };
-                let part = other.entry(part).or_insert_with(|| json!({}));
-                if let Value::Object(part) = part
-                    && (newer || !part.contains_key(name))
-                {
-                    part.insert(name.clone(), value);
-                }
+            let current = dk::fs::sha256_file(&file).is_ok_and(|found| found == *sha256);
+            if current || !other.files.contains_key(name) {
+                other.files.insert(name.clone(), sha256.clone());
             }
-            backups.shift_remove(name);
+            if let Some(aside) = backups.shift_remove(name) {
+                other.backups.entry(name.clone()).or_insert(aside);
+            }
             false
         });
         // the rest: another ReShade stays aside while the other's DLL is there, whatever its API; the compiler while the
         // other uses ours
-        let api = other.get("api").and_then(Value::as_str).unwrap_or("");
-        let dll = format!("{api}.dll");
-        let compiler = other.get("files").and_then(|f| f.get(COMPILER)).is_some();
-        backups.retain(|name, digest| {
+        let dll = format!("{}.dll", other.api);
+        let compiler = other.files.contains_key(COMPILER);
+        backups.retain(|name, sha256| {
             let used = match name.as_str() {
                 COMPILER if !compiler => return true,
                 COMPILER => COMPILER,
                 _ => &dll,
             };
-            if !lexists(&Path::new(target_dir).join(used)) {
+            if !lexists(&folder.join(used)) {
                 return true;
             }
-            let part = other.entry("backups").or_insert_with(|| json!({}));
-            if let Value::Object(part) = part {
-                part.entry(name.clone()).or_insert_with(|| digest.clone());
-            }
+            let aside = other.backups.entry(name.clone());
+            aside.or_insert_with(|| sha256.clone());
             false
         });
     }
 }
 
 /// The game's folder: target_dir without the executable's subfolders.
-fn install_dir_of(entry: &Map<String, Value>) -> String {
-    let mut path = entry["target_dir"].as_str().unwrap_or("").to_owned();
-    let exe = entry["exe"].as_str().unwrap_or("").replace('\\', "/");
-    let parts: Vec<&str> = exe.split('/').collect();
-    for part in &parts[..parts.len() - 1] {
-        if !part.is_empty() {
-            path = dirname(&path);
-        }
-    }
-    path
+fn install_dir_of(entry: &Entry) -> String {
+    let exe = entry.exe.replace('\\', "/");
+    let folders = dirname(&exe);
+    let folders = folders.split('/').filter(|part| !part.is_empty());
+    folders.fold(entry.target_dir.clone(), |folder, _| dirname(&folder))
 }
 
 /// Whether the game's folder is gone for good (uninstalled, moved, deleted) rather than out of reach: the folder that
 /// held it is still there, which a library on an SD card taken out is not.
-fn gone(entry: &Map<String, Value>) -> bool {
+fn gone(entry: &Entry) -> bool {
     let install_dir = install_dir_of(entry);
-    !Path::new(&install_dir).is_dir() && Path::new(&dirname(&install_dir)).is_dir()
+    !path(&install_dir).is_dir() && path(&dirname(&install_dir)).is_dir()
 }
 
 /// Drop a game whose folder is gone. Its Wine setting goes too when its prefix is still there and free.
-fn forget(manifest: &mut Manifest, key: &str) -> Result<(), Error> {
-    let wine = manifest.entry(key).and_then(|e| e.get("wine")).cloned();
-    if let Some(wine) = wine.filter(values::truthy) {
-        let field = |k: &str| wine.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-        if !prefix_in_use(&field("prefix")) {
-            let _ = remove_dll_override(&field("prefix"), &field("exe"), &field("dll"));
-        }
+fn forget(manifest: &mut Manifest, appid: u64) -> Result<(), Error> {
+    let entry = manifest.entries.shift_remove(&appid);
+    if let Some(wine) = entry.and_then(|e| e.wine)
+        && !prefix_in_use(&wine.prefix)
+    {
+        let _ = remove_dll_override(&wine.prefix, &wine.exe, &wine.dll);
     }
-    manifest.entries.shift_remove(key);
     manifest.save()
 }
 
@@ -1699,71 +1502,51 @@ pub fn follow_moved(
     steam_root: &Path,
 ) -> Result<Vec<String>, Error> {
     let mut changed = vec![];
-    let keys: Vec<String> = manifest.entries.keys().cloned().collect();
-    for key in keys {
-        let Some(mut entry) = manifest.entry(&key).cloned() else {
+    let known: Vec<u64> = manifest.entries.keys().copied().collect();
+    for appid in known {
+        let mut entry = manifest.entries[&appid].clone();
+        if path(&entry.target_dir).is_dir() {
+            continue;
+        }
+        let name = entry.name.clone();
+        let Some(game) = games.iter().find(|g| g.appid == appid) else {
+            if gone(&entry) {
+                forget(manifest, appid)?;
+                changed.push(format!("{name} is no longer installed"));
+            }
             continue;
         };
-        if Path::new(entry["target_dir"].as_str().unwrap_or("")).is_dir() {
+        let exe = join(&game.install_dir, &entry.exe);
+        if !path(&exe).is_file() {
             continue;
         }
-        let game = games.iter().find(|g| g.appid.to_string() == key);
-        let exe = entry["exe"].as_str().unwrap_or("").to_owned();
-        let name = values::str_of(&entry["name"]);
-        if let Some(game) = game
-            && Path::new(&join(&game.install_dir, &exe)).is_file()
+        entry.target_dir = dirname(&exe);
+        if let Some(wine) = &mut entry.wine
+            && !path(&wine.prefix).is_dir()
         {
-            let target = dirname(&join(&game.install_dir, &exe));
-            entry.insert("target_dir".into(), json!(target));
-            let wine_prefix_now = entry
-                .get("wine")
-                .filter(|w| values::truthy(w))
-                .and_then(|w| w.get("prefix"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            if let Some(old) = wine_prefix_now
-                && !Path::new(&old).is_dir()
-            {
-                // the prefix moved too, with our setting in it
-                let prefix = wine_prefix(game, steam_root);
-                if prefix.is_empty() {
-                    entry.shift_remove("wine");
-                } else if let Some(Value::Object(wine)) = entry.get_mut("wine") {
-                    wine.insert("prefix".into(), json!(prefix));
-                }
-            }
-            let marker = format!("compatdata/{key}/");
-            let ini_path = entry
-                .get("engine_ini")
-                .filter(|i| values::truthy(i))
-                .and_then(|i| i.get("path"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            if let Some(path) = ini_path
-                && !Path::new(&path).is_file()
-                && path.contains(&marker)
-            {
-                // in the prefix that moved
-                let prefix = wine_prefix(game, steam_root);
-                if !prefix.is_empty() {
-                    let rest = path.split_once(&marker).map_or("", |(_, r)| r);
-                    if let Some(Value::Object(ini)) = entry.get_mut("engine_ini") {
-                        ini.insert("path".into(), json!(join(&prefix, rest)));
-                    }
-                }
-            }
-            manifest.entries.insert(key.clone(), Value::Object(entry));
-            manifest.save()?;
-            changed.push(format!("{name} moved to {target}"));
-        } else if game.is_none() && gone(&entry) {
-            forget(manifest, &key)?;
-            changed.push(format!("{name} is no longer installed"));
+            // the prefix moved too, with our setting in it
+            wine.prefix = wine_prefix(game, steam_root);
         }
+        entry.wine = entry.wine.filter(|wine| !wine.prefix.is_empty());
+        let marker = format!("compatdata/{appid}/");
+        if let Some(ini) = &mut entry.engine_ini
+            && !path(&ini.path).is_file()
+            && let Some((_, rest)) = ini.path.split_once(&marker)
+        {
+            // in the prefix that moved
+            let prefix = wine_prefix(game, steam_root);
+            if !prefix.is_empty() {
+                ini.path = join(&prefix, rest);
+            }
+        }
+        let target = entry.target_dir.clone();
+        manifest.record(appid, &mut entry)?;
+        changed.push(format!("{name} moved to {}", paths::shown(&target)));
     }
     Ok(changed)
 }
 
-/// `os.path.getmtime`: seconds and nanoseconds as Python adds them.
+/// When a file was written, in seconds since 1970.
 pub fn mtime(path: &Path) -> Option<f64> {
     let meta = std::fs::metadata(path).ok()?;
     #[cfg(unix)]
@@ -1783,9 +1566,8 @@ pub fn mtime(path: &Path) -> Option<f64> {
 }
 
 /// Whether ReShade wrote its log in the game folder after `since` (epoch s): the proof it ran.
-pub fn loaded_since(entry: &Map<String, Value>, since: f64) -> bool {
-    let folder = entry["target_dir"].as_str().unwrap_or("");
-    mtime(&Path::new(folder).join(LOG)).is_some_and(|m| m >= since - 2.0)
+pub fn loaded_since(target_dir: &str, since: f64) -> bool {
+    mtime(&path(target_dir).join(LOG)).is_some_and(|m| m >= since - 2.0)
 }
 
 #[cfg(test)]

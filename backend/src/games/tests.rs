@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 use super::*;
+use crate::paths::text as s;
 
 /// A PE image importing the given DLLs (the layout of tests/_pe.py).
 pub(crate) fn pe(bits: u32, imports: &[&str]) -> Vec<u8> {
@@ -113,7 +114,7 @@ fn imports_are_found_in_any_section_and_end_where_their_table_does() {
 }
 
 #[test]
-fn a_pe_header_and_imports_read_as_in_python() {
+fn a_pe_header_and_imports_are_read() {
     let dir = std::env::temp_dir().join(format!("reshade-games-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("game.exe");
@@ -131,7 +132,7 @@ fn a_pe_header_and_imports_read_as_in_python() {
 }
 
 #[test]
-fn executables_score_as_in_python() {
+fn executables_are_scored_by_what_they_look_like() {
     // values from 1.1.0's _score
     assert_eq!(
         score(
@@ -166,7 +167,7 @@ fn each_rule_for_the_real_executable_counts_by_itself() {
 }
 
 #[test]
-fn a_binary_vdf_reads_as_in_python() {
+fn a_binary_vdf_is_read() {
     let mut data = b"\x00shortcuts\0\x000\0\x02appid\0".to_vec();
     data.extend_from_slice(&(-1294967296i32).to_le_bytes());
     data.extend_from_slice(b"\x01AppName\0Game\0\x07x\0");
@@ -364,10 +365,7 @@ fn the_real_executable_is_offered_first() {
     };
     let offered = |g: &Game| -> Vec<String> {
         let (found, _) = inspect(g);
-        found
-            .iter()
-            .map(|c| c["exe"].as_str().unwrap().to_owned())
-            .collect()
+        found.iter().map(|c| c.exe.clone()).collect()
     };
     assert_eq!(
         offered(&game(None)),
@@ -402,8 +400,8 @@ fn a_running_executable_is_marked_and_offered_first() {
         found
             .iter()
             .map(|c| {
-                let name = c["exe"].as_str().unwrap().to_owned();
-                (name, c.get("running") == Some(&json!(true)))
+                let name = c.exe.clone();
+                (name, c.running)
             })
             .collect()
     };
@@ -448,10 +446,7 @@ fn a_running_executable_that_looks_like_a_launcher_is_still_offered_first() {
     };
     let offered = || -> Vec<String> {
         let (found, _) = inspect(&game);
-        found
-            .iter()
-            .map(|c| c["exe"].as_str().unwrap().to_owned())
-            .collect()
+        found.iter().map(|c| c.exe.clone()).collect()
     };
     assert!(score("Launcher.exe", 0, &game.name) < 0.0);
     assert_eq!(offered(), ["Other.exe", "My Game.exe", "Launcher.exe"]);
@@ -668,7 +663,7 @@ proptest! {
         let good = pe(bits, &list);
         let dir = Scratch::new("pe");
         let read = |data: &[u8]| pe_info(&dir.file("game.exe", data));
-        // each byte that is not ASCII is one replacement character, as in Python
+        // each byte that is not ASCII is one replacement character
         let imports = names
             .iter()
             .map(|n| n.to_lowercase().replace('é', "\u{fffd}\u{fffd}"))

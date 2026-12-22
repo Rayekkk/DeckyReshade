@@ -4,7 +4,7 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn names_reduce_as_in_python() {
+fn names_are_reduced_for_matching() {
     // values from 1.1.0's key and base_key
     for (name, k, base) in [
         (
@@ -24,23 +24,30 @@ fn names_reduce_as_in_python() {
     }
 }
 
+fn published([author, repo, tag, file]: [&str; 4]) -> Source {
+    Source {
+        author: author.into(),
+        repo: repo.into(),
+        tag: tag.into(),
+        file: file.into(),
+    }
+}
+
+fn ini(values: Value) -> IniValues {
+    serde_json::from_value(values).unwrap()
+}
+
 #[test]
 fn only_vouched_sources_are_trusted() {
     let github = "https://github.com/mqhaji/renodx/releases/download/snapshot/renodx-x.addon64";
     let pages = "https://clshortfuse.github.io/renodx/renodx-y.addon64";
-    assert!(trusted(&json!(github)) && trusted(&json!(pages)));
-    assert_eq!(host(Some(&json!(pages))), "github.com/clshortfuse");
-    assert_eq!(
-        source(pages),
-        Some((
-            "clshortfuse".into(),
-            "renodx".into(),
-            "snapshot".into(),
-            "renodx-y.addon64".into()
-        ))
-    );
-    assert!(!trusted(&json!("https://evil.example/x")) && !trusted(&json!(5)));
-    assert_eq!(host(Some(&json!("https://evil.example/x"))), "");
+    assert!(source(github).is_some());
+    assert_eq!(host(Some(&pages.into())), "github.com/clshortfuse");
+    let want = published(["clshortfuse", "renodx", "snapshot", "renodx-y.addon64"]);
+    assert_eq!(source(pages), Some(want));
+    assert_eq!(source("https://evil.example/x"), None);
+    assert_eq!(host(Some(&"https://evil.example/x".into())), "");
+    assert_eq!(host(None), "");
 }
 
 /// The wiki page's layout, with a row for each rule.
@@ -76,7 +83,7 @@ fn the_wiki_list_offers_only_files_from_known_authors() {
     let mods = parse(WIKI).unwrap();
     let names: Vec<String> = mods
         .iter()
-        .map(|m| name_of(m).replace(" (Unreal Engine Extended)", "+"))
+        .map(|m| m.name.replace(" (Unreal Engine Extended)", "+"))
         .collect();
     // Unity's file is from an unknown account: none of its games is listed
     assert_eq!(
@@ -85,30 +92,28 @@ fn the_wiki_list_offers_only_files_from_known_authors() {
             "Alpha", "Beta", "Gamma", "Delta+", "Epsilon+", "Zeta+", "Eta+"
         ]
     );
-    let bits =
-        |i: usize| -> Vec<&String> { mods[i]["files"].as_object().unwrap().keys().collect() };
-    let text = |i: usize, k: &str| mods[i][k].as_str().unwrap().to_owned();
+    let bits = |i: usize| -> Vec<&String> { mods[i].files.keys().collect() };
     assert_eq!(bits(0), ["64", "32"]);
-    assert_eq!(text(0, "note"), "Set HDR on");
+    assert_eq!(mods[0].note, "Set HDR on");
     assert!(bits(1).is_empty());
     assert_eq!(
-        text(1, "page"),
+        mods[1].page,
         "https://eve.github.io/renodx/renodx-beta.addon64"
     );
-    assert_eq!(text(2, "page"), "https://www.nexusmods.com/g/1");
+    assert_eq!(mods[2].page, "https://www.nexusmods.com/g/1");
     assert_eq!(
-        [0, 1, 2].map(|i| text(i, "status")),
+        [0, 1, 2].map(|i| mods[i].status.as_str()),
         ["working", "wip", "other"]
     );
     // engine mods: installable only when working and without steps done by hand
     assert_eq!([3, 4, 5, 6].map(|i| bits(i).len()), [1, 1, 0, 0]);
-    assert_eq!(mods[3]["engine_ini"], Value::Object(engine_ini_all()));
+    assert_eq!(mods[3].engine_ini, engine_ini_all());
     assert_eq!(
-        mods[4]["engine_ini"],
-        json!({"SystemSettings": {"r.AllowHDR": "1"}})
+        mods[4].engine_ini,
+        ini(json!({"SystemSettings": {"r.AllowHDR": "1"}}))
     );
-    let path_off = json!({"renodx": {"Set_Path": "0"}});
-    let settings = [3, 4, 5, 6].map(|i| mods[i].get("settings") == Some(&path_off));
+    let path_off = ini(json!({"renodx": {"Set_Path": "0"}}));
+    let settings = [3, 4, 5, 6].map(|i| mods[i].settings == path_off);
     assert_eq!(settings, [true, true, false, true]);
 
     assert!(parse("another page").is_err());
@@ -136,8 +141,8 @@ fn games_of_several_engine_sections_are_grouped_by_engine() {
     let seen: Vec<_> = mods
         .iter()
         .map(|m| {
-            let file = m["files"]["64"].as_str().unwrap().rsplit('/').next();
-            (name_of(m), m["engine"].as_str().unwrap(), file.unwrap())
+            let file = m.files["64"].rsplit('/').next();
+            (m.name.as_str(), m.engine.as_deref().unwrap(), file.unwrap())
         })
         .collect();
     // engines in the order of ENGINES, the games of each in the wiki's
@@ -154,6 +159,11 @@ fn games_of_several_engine_sections_are_grouped_by_engine() {
     );
 }
 
+/// A mod as a saved list has it, its files unchecked.
+fn one(m: Value) -> Mod {
+    serde_json::from_value(m).unwrap()
+}
+
 #[test]
 fn a_game_gets_the_mod_that_can_be_installed() {
     let mods = [
@@ -161,7 +171,8 @@ fn a_game_gets_the_mod_that_can_be_installed() {
         json!({"name": "God of War (2018)", "files": {"64": "x"}}),
         json!({"name": "Hades", "files": {}}),
         json!({"name": "™", "files": {"64": "x"}}),
-    ];
+    ]
+    .map(one);
     let tables = index(&mods);
     let found = |name: &str| find(name, &mods, &tables);
     assert_eq!(found("God of War™"), Some(1));
@@ -191,7 +202,7 @@ fn a_mod_without_a_file_to_check_is_not_installed() {
             "GitHub could not describe",
         ),
     ] {
-        let wanted = json!({"name": "M", "files": files});
+        let wanted = one(json!({"name": "M", "files": files}));
         let e = rt
             .block_on(download(&wanted, 64, &folder, &cancel))
             .unwrap_err();
@@ -203,12 +214,7 @@ fn a_mod_without_a_file_to_check_is_not_installed() {
 #[test]
 fn only_a_file_github_vouches_for_is_accepted() {
     let text = |s: &str| s.to_owned();
-    let found = (
-        text("MqHaji"),
-        text("renodx"),
-        text("snapshot"),
-        text("a.addon64"),
-    );
+    let found = published(["MqHaji", "renodx", "snapshot", "a.addon64"]);
     let address = "https://github.com/mqhaji/RenoDX/releases/download/snapshot/a.addon64";
     let good = json!({"name": "a.addon64", "digest": format!("sha256:{}", "AB".repeat(32)),
                       "size": 5, "state": "uploaded", "browser_download_url": address});
@@ -286,10 +292,10 @@ fn engine_ini_has_every_value_unless_the_note_names_some() {
         },
         "/Script/Engine.RendererSettings": {"r.LUT.UpdateEveryFrame": "1"},
     });
-    assert_eq!(Value::Object(engine_ini("Engine.ini")), all);
+    assert_eq!(engine_ini("Engine.ini"), ini(all));
     assert_eq!(
-        Value::Object(engine_ini("Only add r.LUT.UpdateEveryFrame=1")),
-        json!({"/Script/Engine.RendererSettings": {"r.LUT.UpdateEveryFrame": "1"}})
+        engine_ini("Only add r.LUT.UpdateEveryFrame=1"),
+        ini(json!({"/Script/Engine.RendererSettings": {"r.LUT.UpdateEveryFrame": "1"}}))
     );
 }
 
@@ -354,9 +360,8 @@ fn place() -> impl Strategy<Value = (&'static str, bool)> {
 }
 
 /// Every file offered is named for its bitness and is in the GitHub space of an account in AUTHORS.
-fn vouched(m: &Value) -> bool {
-    m["files"].as_object().unwrap().iter().all(|(bits, url)| {
-        let url = url.as_str().unwrap();
+fn vouched(m: &Mod) -> bool {
+    m.files.iter().all(|(bits, url)| {
         let (host, path) = url
             .strip_prefix("https://")
             .unwrap()
@@ -445,26 +450,26 @@ proptest! {
         prop_assert_eq!(mods.len(), rows.len());
         for (i, (m, row)) in mods.iter().zip(&rows).enumerate() {
             let name = format!("G{i} {}", row.name);
-            prop_assert_eq!(name_of(m), name.trim());
-            prop_assert_eq!(&m["status"], row.status.1);
+            prop_assert_eq!(&m.name, name.trim());
+            prop_assert_eq!(&m.status, row.status.1);
             let url = |n: usize| {
                 let ((place, _), wide) = row.links[n];
                 format!("{place}renodx-{n}.addon{}", bits(wide))
             };
-            let mut files = Map::new();
+            let mut files = IndexMap::new();
             for (n, ((_, known), wide)) in row.links.iter().enumerate() {
                 if *known {
-                    files.insert(bits(*wide).into(), json!(url(n)));
+                    files.insert(bits(*wide).to_owned(), url(n));
                 }
             }
-            prop_assert_eq!(&m["files"], &Value::Object(files));
+            prop_assert_eq!(&m.files, &files);
             // an unknown author's file is a link to open, never one to install
             let foreign = row.links.iter().position(|l| !l.0.1).map(url);
             let page = match row.nexus {
                 true => "https://www.nexusmods.com/g/1".into(),
                 false => foreign.unwrap_or_default(),
             };
-            prop_assert_eq!(&m["page"], &page);
+            prop_assert_eq!(&m.page, &page);
         }
         // cut off: the rows before the last one left are the same
         let cut = text.floor_char_boundary(cut.index(text.len()));
@@ -496,17 +501,15 @@ proptest! {
         prop_assert_eq!(mods.len(), if known { 3 } else { 1 });
         prop_assert!(mods.iter().all(vouched));
         if known {
-            let offered = |i: usize| !mods[i]["files"].as_object().unwrap().is_empty();
+            let offered = |i: usize| !mods[i].files.is_empty();
             prop_assert_eq!(offered(1), working);
             // only Unreal Engine Extended's Engine.ini is set for the user
             let extended = engine == ENGINES[0];
             prop_assert_eq!(offered(2), working && extended && by_hand.is_empty());
-            let mut want = Map::new();
-            for (k, v) in values {
-                want.insert(format!("r.{k}"), json!(v));
-            }
-            let ini = mods[2].get("engine_ini").cloned();
-            prop_assert_eq!(ini, extended.then(|| json!({"SystemSettings": want})));
+            let keys = values.into_iter().map(|(k, v)| (format!("r.{k}"), v)).collect();
+            let want = IndexMap::from([("SystemSettings".to_owned(), keys)]);
+            let want = if extended { want } else { IniValues::new() };
+            prop_assert_eq!(&mods[2].engine_ini, &want);
         }
     }
 
@@ -525,7 +528,7 @@ proptest! {
     ) {
         let text = format!("\n# List\n| a | b | c | d |\n{}", parts.concat());
         for m in super::parse(&text).unwrap_or_default() {
-            prop_assert!(vouched(&m) && !name_of(&m).is_empty(), "{}", m);
+            prop_assert!(vouched(&m) && !m.name.is_empty(), "{:?}", m);
         }
         prop_assert!(super::parse(&parts.concat()).unwrap_or_default().iter().all(vouched));
     }
@@ -538,8 +541,9 @@ proptest! {
         after in vec(any_json(), 0..3),
         other in any::<String>(),
     ) {
-        let ours = json!({"name": format!("{name} (DX11)"), "files": {"64": "x"}});
-        let mods = [before, vec![ours], after].concat();
+        let file = "https://mqhaji.github.io/renodx/a.addon64";
+        let ours = json!({"name": format!("{name} (DX11)"), "files": {"64": file, "32": "x"}});
+        let mods = saved(&Value::Array([before, vec![ours], after].concat()));
         let tables = index(&mods);
         prop_assert!(find(&name, &mods, &tables).is_some());
         for wanted in [&name, &other] {
@@ -547,10 +551,10 @@ proptest! {
             let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
             prop_assert!(keys.iter().all(|k| k.bytes().all(plain)), "{keys:?}");
             if let Some(i) = find(wanted, &mods, &tables) {
-                let found = name_of(&mods[i]);
+                let found = &mods[i].name;
                 prop_assert!(keys.contains(&key(found)) || keys.contains(&base_key(found)));
             }
         }
-        prop_assert!(mods.iter().all(|m| host(Some(m)).is_empty() && !trusted(m)));
+        prop_assert!(mods.iter().all(vouched));
     }
 }

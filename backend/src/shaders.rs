@@ -2,8 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! Shader packages, from the same list ReShade's own installer offers (EffectPackages.ini in crosire/reshade-shaders),
-//! reshade_shaders.py.
+//! Shader packages, from the same list ReShade's own installer offers (EffectPackages.ini in crosire/reshade-shaders).
 //!
 //! The layout is the official installer's: one Shaders and one Textures folder shared by all packages, a package with
 //! an InstallPath subfolder (OtisFX, Depth3D, ...) inside it. Every game's ReShade.ini points at these two folders, so
@@ -17,10 +16,10 @@ use std::sync::LazyLock;
 
 use dk::Error;
 use dk::net::{Cancel, Options};
+use indexmap::IndexMap;
 use regex::Regex;
-use serde_json::{Map, Value, json};
-
-use crate::values;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 const LIST_URL: &str =
     "https://raw.githubusercontent.com/crosire/reshade-shaders/list/EffectPackages.ini";
@@ -37,14 +36,29 @@ const KEEP: [&str; 10] = [
 static SAFE_PART: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[^/\\:\x00]{1,128}\z").unwrap());
 static NOT_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^a-z0-9]+").unwrap());
-static OPTION: LazyLock<Regex> = LazyLock::new(|| {
-    // configparser's OPTCRE with the delimiters = and :
-    Regex::new(r"\A([^=:\s]*(?:\s+[^=:\s]+)*)\s*([=:])\s*(.*)").unwrap()
-});
+static OPTION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\A([^=:\s]*(?:\s+[^=:\s]+)*)\s*([=:])\s*(.*)").unwrap());
 
-pub fn error(message: impl Into<String>) -> Error {
-    Error::new("ShaderError", message)
+/// One package of the list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Package {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub url: String,
+    /// on for a new user, as in ReShade's installer
+    pub default: bool,
+    pub required: bool,
+    /// its folder inside Shaders, "" for the shared one
+    pub shaders: String,
+    /// and inside Textures
+    pub textures: String,
+    /// file names not to install, in lower case
+    pub deny: Vec<String>,
 }
+
+/// index.json: package id -> the files it brought.
+type Index = IndexMap<String, Vec<String>>;
 
 /// A stable id for a package: 'SweetFX by CeeJay.dk' -> 'sweetfx-by-ceejay-dk'.
 fn package_id(name: &str) -> String {
@@ -75,143 +89,80 @@ fn subfolder(install_path: &str, kind: &str) -> String {
     }
 }
 
-/// An INI text read as Python's `configparser.ConfigParser(interpolation=None, strict=False)` with case kept:
-/// sections in order with their options, the DEFAULT section apart. `None` where configparser raised.
+/// Values of one section of an INI text.
+type Section = IndexMap<String, String>;
+
+/// An INI text as ReShade's list is written: `key=value` or `key: value`, comments with # or ;, and a value going on in
+/// the lines below it that are indented deeper. Keys keep their case.
 struct Ini {
-    defaults: Map<String, Value>,
-    sections: Vec<(String, Map<String, Value>)>,
+    /// of the section DEFAULT: what the others fall back to
+    defaults: Section,
+    sections: Vec<Section>,
 }
 
 impl Ini {
+    /// `None` for a text with a line that is neither a section, a value nor a comment, or a value outside any section.
     fn parse(text: &str) -> Option<Self> {
-        enum At {
-            None,
-            Default,
-            Section(usize),
-        }
-        let mut ini = Ini {
-            defaults: Map::new(),
-            sections: vec![],
-        };
-        let mut values: Vec<Vec<Vec<String>>> = vec![]; // per section, per option, its lines
-        let mut default_values: Vec<Vec<String>> = vec![];
-        let (mut at, mut option, mut indent_level, mut failed) =
-            (At::None, None::<usize>, 0usize, false);
-        let section_of = |at: &At| match at {
-            At::Default => Some(usize::MAX),
-            At::Section(i) => Some(*i),
-            At::None => None,
-        };
+        // section -> key -> the lines of its value
+        let mut sections: IndexMap<&str, IndexMap<&str, Vec<&str>>> =
+            IndexMap::from([("DEFAULT", IndexMap::new())]);
+        let (mut section, mut option) = (None::<usize>, None::<usize>);
+        let mut indent = 0;
         for raw in text.split_inclusive('\n') {
-            let trimmed = values::strip(raw);
-            let clean = if trimmed.starts_with('#') || trimmed.starts_with(';') {
-                ""
-            } else {
-                trimmed
-            };
-            if clean.is_empty() {
-                // an empty line (not a comment) inside a value is kept, ended at the join
-                if trimmed == clean
-                    && let Some(o) = option
-                {
-                    match section_of(&at) {
-                        Some(usize::MAX) => default_values[o].push(String::new()),
-                        Some(s) => values[s][o].push(String::new()),
-                        None => {}
-                    }
+            let line = raw.trim();
+            let open = section.zip(option).map(|(s, o)| &mut sections[s][o]);
+            if line.starts_with(['#', ';']) {
+                continue;
+            }
+            if line.is_empty() {
+                if let Some(value) = open {
+                    value.push(""); // ends at the join, unless the value goes on
                 }
                 continue;
             }
-            let cur_indent = raw.chars().position(|c| !values::space(c)).unwrap_or(0);
-            // a continuation line
-            if let (Some(_), Some(o)) = (section_of(&at), option)
-                && cur_indent > indent_level
+            let at = raw.chars().take_while(|c| c.is_whitespace()).count();
+            if let Some(value) = open
+                && at > indent
             {
-                match section_of(&at) {
-                    Some(usize::MAX) => default_values[o].push(clean.to_owned()),
-                    Some(s) => values[s][o].push(clean.to_owned()),
-                    None => {}
-                }
+                value.push(line);
                 continue;
             }
-            indent_level = cur_indent;
-            let header = clean
-                .strip_prefix('[')
-                .and_then(|rest| rest.rfind(']').map(|end| &rest[..end]))
-                .filter(|h| !h.is_empty() && !h.contains('\n'));
-            if let Some(name) = header {
-                at = if let Some(i) = ini.sections.iter().position(|(n, _)| n == name) {
-                    At::Section(i)
-                } else if name == "DEFAULT" {
-                    At::Default
-                } else {
-                    ini.sections.push((name.to_owned(), Map::new()));
-                    values.push(vec![]);
-                    At::Section(ini.sections.len() - 1)
-                };
+            indent = at;
+            let header = line.strip_prefix('[').and_then(|l| l.rsplit_once(']'));
+            if let Some((name, _)) = header.filter(|(name, _)| !name.is_empty()) {
+                let entry = sections.entry(name);
+                section = Some(entry.index());
+                entry.or_default();
                 option = None;
                 continue;
             }
-            let Some(s) = section_of(&at) else {
-                return None; // MissingSectionHeaderError
-            };
-            let Some(found) = OPTION.captures(clean) else {
-                failed = true; // ParsingError, raised at the end
-                continue;
-            };
-            if found[1].is_empty() {
-                failed = true;
+            let (_, [key, _, value]) = OPTION.captures(line)?.extract();
+            if key.is_empty() {
+                return None;
             }
-            let name = found[1].trim_end_matches(values::space).to_owned();
-            let value = values::strip(&found[3]).to_owned();
-            let options = match s {
-                usize::MAX => &mut ini.defaults,
-                s => &mut ini.sections[s].1,
-            };
-            let list = match s {
-                usize::MAX => &mut default_values,
-                s => &mut values[s],
-            };
-            let index = match options.keys().position(|k| *k == name) {
-                Some(i) => {
-                    list[i] = vec![value];
-                    i
-                }
-                None => {
-                    options.insert(name, Value::Null);
-                    list.push(vec![value]);
-                    list.len() - 1
-                }
-            };
-            option = Some(index);
+            let entry = sections[section?].entry(key.trim_end());
+            option = Some(entry.index());
+            *entry.or_default() = vec![value.trim()];
         }
-        if failed {
-            return None;
-        }
-        let join = |lines: &Vec<String>| json!(lines.join("\n").trim_end_matches(values::space));
-        for (i, (_, v)) in ini.defaults.iter_mut().enumerate() {
-            *v = join(&default_values[i]);
-        }
-        for (s, (_, options)) in ini.sections.iter_mut().enumerate() {
-            for (i, (_, v)) in options.iter_mut().enumerate() {
-                *v = join(&values[s][i]);
-            }
-        }
-        Some(ini)
+        let options = |lines: IndexMap<&str, Vec<&str>>| -> Section {
+            let text = |lines: Vec<&str>| lines.join("\n").trim_end().to_owned();
+            let options = lines.into_iter().map(|(k, v)| (k.to_owned(), text(v)));
+            options.collect()
+        };
+        let mut sections = sections.into_values().map(options);
+        Some(Ini {
+            defaults: sections.next()?,
+            sections: sections.collect(),
+        })
     }
 
-    /// `parser[section].get(key, "")`.
-    fn get(&self, section: &Map<String, Value>, key: &str) -> String {
-        section
-            .get(key)
-            .or_else(|| self.defaults.get(key))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
+    fn get<'a>(&'a self, section: &'a Section, key: &str) -> &'a str {
+        let value = section.get(key).or_else(|| self.defaults.get(key));
+        value.map_or("", String::as_str)
     }
 }
 
-/// `urllib.parse.urlsplit(url)`: (scheme, hostname).
+/// The scheme and the host of an address.
 fn urlsplit(url: &str) -> (String, Option<String>) {
     let url: String = url
         .chars()
@@ -244,49 +195,48 @@ fn urlsplit(url: &str) -> (String, Option<String>) {
     }
 }
 
-/// Packages in EffectPackages.ini order: {id, name, description, url, default, required, shaders, textures (subfolders),
-/// deny: [file names]}.
-fn parse_list(text: &str) -> Result<Vec<Value>, Error> {
-    let ini =
-        Ini::parse(text).ok_or_else(|| error("The shader package list could not be read."))?;
+/// Packages in EffectPackages.ini order.
+fn parse_list(text: &str) -> Result<Vec<Package>, Error> {
+    let ini = Ini::parse(text)
+        .ok_or_else(|| Error::refusal("The shader package list could not be read."))?;
     let (mut packages, mut seen) = (vec![], BTreeSet::new());
-    for (_, p) in &ini.sections {
-        let name = values::strip(&ini.get(p, "PackageName")).to_owned();
-        let url = values::strip(&ini.get(p, "DownloadUrl")).to_owned();
-        let (scheme, host) = urlsplit(&url);
+    for section in &ini.sections {
+        let get = |key: &str| ini.get(section, key);
+        let (name, url) = (get("PackageName").trim(), get("DownloadUrl").trim());
+        let (scheme, host) = urlsplit(url);
         if name.is_empty()
             || scheme != "https"
             || !host.is_some_and(|h| ARCHIVE_HOSTS.contains(&h.as_str()))
         {
             continue;
         }
-        let id = package_id(&name);
+        let id = package_id(name);
         if !seen.insert(id.clone()) {
             continue;
         }
-        let deny: Vec<String> = ini
-            .get(p, "DenyEffectFiles")
-            .split(',')
-            .map(values::strip)
-            .filter(|f| !f.is_empty())
-            .map(str::to_lowercase)
-            .collect();
-        let has = |k: &str| p.get(k).or_else(|| ini.defaults.get(k)) == Some(&json!("1"));
-        packages.push(json!({
-            "id": id, "name": name, "description": values::strip(&ini.get(p, "PackageDescription")),
-            "url": url, "default": has("Enabled"), "required": has("Required"),
-            "shaders": subfolder(&ini.get(p, "InstallPath"), "shaders"),
-            "textures": subfolder(&ini.get(p, "TextureInstallPath"), "textures"),
-            "deny": deny,
-        }));
+        let deny = get("DenyEffectFiles").split(',').map(str::trim);
+        packages.push(Package {
+            id,
+            name: name.to_owned(),
+            description: get("PackageDescription").trim().to_owned(),
+            url: url.to_owned(),
+            default: get("Enabled") == "1",
+            required: get("Required") == "1",
+            shaders: subfolder(get("InstallPath"), "shaders"),
+            textures: subfolder(get("TextureInstallPath"), "textures"),
+            deny: deny
+                .filter(|f| !f.is_empty())
+                .map(str::to_lowercase)
+                .collect(),
+        });
     }
     if packages.is_empty() {
-        return Err(error("The shader package list is empty."));
+        return Err(Error::refusal("The shader package list is empty."));
     }
     Ok(packages)
 }
 
-pub async fn fetch_list(cancel: &Cancel) -> Result<Vec<Value>, Error> {
+pub async fn fetch_list(cancel: &Cancel) -> Result<Vec<Package>, Error> {
     let options = Options {
         limit: MAX_LIST,
         cancel: Some(cancel.clone()),
@@ -294,26 +244,18 @@ pub async fn fetch_list(cancel: &Cancel) -> Result<Vec<Value>, Error> {
     };
     let data = dk::net::get(LIST_URL, None, &options)
         .await
-        .map_err(|e| error(format!("Could not load the shader package list: {e}.")))?;
+        .map_err(|e| Error::refusal(format!("Could not load the shader package list: {e}.")))?;
     parse_list(&String::from_utf8_lossy(&data))
 }
 
-fn text_of<'a>(package: &'a Value, key: &str) -> &'a str {
-    package.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
 /// Where an archive entry goes ('Shaders/...' or 'Textures/...'), or `None` to skip it.
-fn destination(member: &str, package: &Value) -> Option<String> {
+fn destination(member: &str, package: &Package) -> Option<String> {
     let parts: Vec<&str> = member.split('/').skip(1).collect(); // GitHub archives wrap everything in <repo>-<branch>/
     if parts.is_empty() || !parts.iter().all(|p| safe(p) && !matches!(*p, "." | "..")) {
         return None;
     }
     let name = parts[parts.len() - 1].to_lowercase();
-    let denied = package
-        .get("deny")
-        .and_then(Value::as_array)
-        .is_some_and(|d| d.iter().any(|f| f.as_str() == Some(name.as_str())));
-    if !KEEP.iter().any(|k| name.ends_with(k)) || denied {
+    if !KEEP.iter().any(|k| name.ends_with(k)) || package.deny.contains(&name) {
         return None;
     }
     let lower: Vec<String> = parts[..parts.len() - 1]
@@ -329,71 +271,43 @@ fn destination(member: &str, package: &Value) -> Option<String> {
                 .map(|at| (*kind, &parts[at + 1..]))
         })
         .unwrap_or(("shaders", &parts[..]));
-    let sub = text_of(package, kind);
-    let mut out = vec![if kind == "shaders" {
-        "Shaders"
-    } else {
-        "Textures"
-    }];
-    if !sub.is_empty() {
-        out.push(sub);
-    }
+    let mut out = match kind {
+        "shaders" => vec!["Shaders", &package.shaders],
+        _ => vec!["Textures", &package.textures],
+    };
+    out.retain(|part| !part.is_empty());
     out.extend(rest.iter().copied());
     Some(out.join("/"))
 }
 
-/// package id -> the files it brought (dk_fs's validate hook).
 fn check_index(index: &Value) -> Result<(), String> {
     dk::json::require_object(index)?;
-    let fine = index.as_object().is_some_and(|m| {
-        m.values()
-            .all(|v| v.as_array().is_some_and(|l| l.iter().all(Value::is_string)))
-    });
-    if fine {
-        Ok(())
-    } else {
-        Err("not a shader index".into())
-    }
+    let index = Index::deserialize(index);
+    index.map(drop).map_err(|_| "not a shader index".into())
 }
 
-fn load_index(root: &Path) -> Map<String, Value> {
+fn load_index(root: &Path) -> Index {
     let options = dk::fs::Json {
         validate: Some(&check_index),
         ..Default::default()
     };
-    match dk::fs::read_json(&root.join("index.json"), json!({}), &options) {
-        Ok(Value::Object(index)) => index,
-        // unreadable: no packages listed; their files stay until it can be read again
-        _ => Map::new(),
-    }
+    // unreadable: no packages listed; their files stay until it can be read again
+    let index = dk::fs::read_json(&root.join("index.json"), json!({}), &options);
+    index
+        .ok()
+        .and_then(|index| Index::deserialize(index).ok())
+        .unwrap_or_default()
 }
 
-fn save_index(root: &Path, index: &Map<String, Value>) -> Result<(), Error> {
-    dk::fs::write_json(
-        &root.join("index.json"),
-        &Value::Object(index.clone()),
-        &Default::default(),
-    )?;
+fn save_index(root: &Path, index: &Index) -> Result<(), Error> {
+    dk::fs::write_json(&root.join("index.json"), &json!(index), &Default::default())?;
     Ok(())
 }
 
 pub fn installed(root: &Path) -> Vec<String> {
-    let mut ids: Vec<String> = load_index(root).keys().cloned().collect();
+    let mut ids: Vec<String> = load_index(root).into_keys().collect();
     ids.sort();
     ids
-}
-
-fn listed(index: &Map<String, Value>, id: &str) -> Vec<String> {
-    index
-        .get(id)
-        .and_then(Value::as_array)
-        .map(|l| {
-            l.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn under(root: &Path, rel: &str) -> PathBuf {
@@ -404,21 +318,23 @@ fn under(root: &Path, rel: &str) -> PathBuf {
 const MAX_MEMBERS: usize = 4096;
 
 /// The archive's wanted entries unpacked into `files`: their destinations, in archive order.
-fn unpack(archive: &Path, files: &Path, package: &Value, name: &str) -> Result<Vec<String>, Error> {
-    unpack_within(archive, files, package, name, MAX_EXPANDED)
+fn unpack(archive: &Path, files: &Path, package: &Package) -> Result<Vec<String>, Error> {
+    unpack_within(archive, files, package, MAX_EXPANDED)
 }
 
 fn unpack_within(
     archive: &Path,
     files: &Path,
-    package: &Value,
-    name: &str,
+    package: &Package,
     max_expanded: u64,
 ) -> Result<Vec<String>, Error> {
-    let unreadable = || error(format!("{name} is not a readable archive."));
+    let name = &package.name;
+    let unreadable = || Error::refusal(format!("{name} is not a readable archive."));
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(|_| unreadable())?;
     if zip.len() > MAX_MEMBERS {
-        return Err(error(format!("{name} has too many archive entries.")));
+        return Err(Error::refusal(format!(
+            "{name} has too many archive entries."
+        )));
     }
     let (mut out, mut seen, mut total) = (vec![], BTreeSet::new(), 0u64);
     let mut buf = vec![0u8; 1 << 16];
@@ -441,7 +357,9 @@ fn unpack_within(
             }
             total = total.saturating_add(n as u64);
             if total > max_expanded {
-                return Err(error(format!("{name} expands beyond the size limit.")));
+                return Err(Error::refusal(format!(
+                    "{name} expands beyond the size limit."
+                )));
             }
             std::io::Write::write_all(&mut file, &buf[..n])?;
         }
@@ -454,24 +372,18 @@ fn unpack_within(
 
 /// Unpack a downloaded package and move its files into root/Shaders and root/Textures; files only its previous version
 /// had are deleted.
-fn put_in_place(
-    root: &Path,
-    part: &Path,
-    archive: &Path,
-    package: &Value,
-    id: &str,
-    name: &str,
-) -> Result<(), Error> {
-    let files = unpack(archive, &part.join("files"), package, name)?;
+fn put_in_place(root: &Path, part: &Path, archive: &Path, package: &Package) -> Result<(), Error> {
+    let files = unpack(archive, &part.join("files"), package)?;
     if !files.iter().any(|f| f.to_lowercase().ends_with(".fx")) {
-        return Err(error(format!("{name} contains no effect files.")));
+        return Err(Error::refusal(format!(
+            "{} contains no effect files.",
+            package.name
+        )));
     }
     let mut index = load_index(root);
     let new: BTreeSet<&String> = files.iter().collect();
-    let stale: BTreeSet<String> = listed(&index, id)
-        .into_iter()
-        .filter(|f| !new.contains(f))
-        .collect();
+    let before = index.get(&package.id).cloned().unwrap_or_default();
+    let stale: BTreeSet<String> = before.into_iter().filter(|f| !new.contains(f)).collect();
     // recorded before the files move in: an interrupted install leaves nothing removing the package would miss
     let mut all: Vec<String> = new
         .iter()
@@ -480,7 +392,7 @@ fn put_in_place(
         .collect();
     all.sort();
     all.dedup();
-    index.insert(id.to_owned(), json!(all));
+    index.insert(package.id.clone(), all);
     save_index(root, &index)?;
     for rel in &files {
         let dst = under(root, rel);
@@ -491,7 +403,7 @@ fn put_in_place(
     }
     let mut sorted = files.clone();
     sorted.sort();
-    index.insert(id.to_owned(), json!(sorted));
+    index.insert(package.id.clone(), sorted);
     drop_files(root, &stale, &index);
     save_index(root, &index)?;
     Ok(())
@@ -499,12 +411,9 @@ fn put_in_place(
 
 /// Download one package and put its files into root/Shaders and root/Textures. The archive is checked
 /// and unpacked to a temp folder first, so a failed download changes nothing.
-pub async fn install(root: &Path, package: &Value, cancel: &Cancel) -> Result<(), Error> {
-    let (id, name) = (
-        text_of(package, "id").to_owned(),
-        values::str_of(&package["name"]),
-    );
-    let part = root.join(format!(".{id}.part"));
+pub async fn install(root: &Path, package: &Package, cancel: &Cancel) -> Result<(), Error> {
+    let name = &package.name;
+    let part = root.join(format!(".{}.part", package.id));
     let _ = std::fs::remove_dir_all(&part);
     std::fs::create_dir(&part)?;
     let archive = part.join("package.zip");
@@ -515,46 +424,38 @@ pub async fn install(root: &Path, package: &Value, cancel: &Cancel) -> Result<()
             cancel: Some(cancel.clone()),
             ..Options::hosts(ARCHIVE_HOSTS)
         };
-        let url = text_of(package, "url").to_owned();
-        dk::net::download(&url, &archive, None, &options, None)
+        dk::net::download(&package.url, &archive, None, &options, None)
             .await
-            .map_err(|e| error(format!("{name} could not be downloaded: {e}.")))?;
-        let (archive_, package_, name_) = (archive.clone(), package.clone(), name.clone());
-        let (root, part, id) = (root.to_owned(), part.clone(), id.clone());
-        dk::blocking(move || put_in_place(&root, &part, &archive_, &package_, &id, &name_)).await
+            .map_err(|e| Error::refusal(format!("{name} could not be downloaded: {e}.")))?;
+        let (root, part) = (root.to_owned(), part.clone());
+        let (archive, package) = (archive.clone(), package.clone());
+        dk::blocking(move || put_in_place(&root, &part, &archive, &package)).await
     }
     .await;
     let _ = std::fs::remove_dir_all(&part);
     result.map_err(|e| match e.is_os() {
-        true => error(format!("{name} could not be saved ({}).", e.shown())),
+        true => Error::refusal(format!("{name} could not be saved ({}).", e.shown())),
         false => e,
     })
 }
 
 /// Delete files no installed package lists any more.
-fn drop_files(root: &Path, files: &BTreeSet<String>, index: &Map<String, Value>) {
-    let still: BTreeSet<&str> = index
-        .values()
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
+fn drop_files(root: &Path, files: &BTreeSet<String>, index: &Index) {
+    let still: BTreeSet<&String> = index.values().flatten().collect();
     for rel in files {
-        if still.contains(rel.as_str()) || rel.split('/').any(|p| p == "..") {
+        if still.contains(rel) || rel.split('/').any(|p| p == "..") {
             continue;
         }
         let _ = std::fs::remove_file(under(root, rel)); // already gone, or left for the next update to overwrite
     }
 }
 
-pub fn remove(root: &Path, id: &Value) -> Result<(), Error> {
+pub fn remove(root: &Path, id: &str) -> Result<(), Error> {
     let mut index = load_index(root);
-    let Some(id) = id.as_str().filter(|i| index.contains_key(*i)) else {
+    let Some(files) = index.shift_remove(id) else {
         return Ok(());
     };
-    let files: BTreeSet<String> = listed(&index, id).into_iter().collect();
-    index.shift_remove(id);
-    drop_files(root, &files, &index);
+    drop_files(root, &files.into_iter().collect(), &index);
     save_index(root, &index)
 }
 

@@ -1,41 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 use super::*;
-use crate::tests::{any_json, cases};
-
-use proptest::collection::vec;
-use proptest::prelude::*;
 
 #[cfg(unix)] // game paths are Linux ones
 mod calls;
-
-#[test]
-fn settings_keep_only_known_values() {
-    let dir = std::env::temp_dir().join(format!("reshade-main-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("settings.json");
-    std::fs::write(
-        &path,
-        r#"{"addon": "yes", "version": "9.9.9", "use_launch_options": true, "x": 1}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        Value::Object(load_settings(&path)),
-        json!({"addon": true, "version": "latest", "use_launch_options": true})
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn a_missed_count_adds_as_in_python() {
-    assert_eq!(game::plus_one(None).unwrap(), json!(1));
-    assert_eq!(game::plus_one(Some(&json!(true))).unwrap(), json!(2));
-    assert_eq!(game::plus_one(Some(&json!(1.5))).unwrap(), json!(2.5));
-    assert_eq!(
-        game::plus_one(Some(&json!("1"))).unwrap_err().name(),
-        "TypeError"
-    );
-}
 
 /// The plugin with ReShade's add-on build installed, in a folder of its own.
 fn with_addon_build(name: &str) -> (PathBuf, Reshade) {
@@ -71,10 +39,9 @@ fn with_addon_build(name: &str) -> (PathBuf, Reshade) {
             std::fs::write(&extra, b"bin").unwrap();
         }
     }
-    let mut rel = Map::new();
-    rel.insert("version".into(), json!(version));
-    rel.insert("addon".into(), json!(true));
-    *reshade.release.borrow_mut() = rel;
+    let mut release = Release::default();
+    (release.version, release.addon) = (Some(version.into()), Some(true));
+    *reshade.release.borrow_mut() = release;
     (dir, reshade)
 }
 
@@ -105,20 +72,18 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
     let ans = tokio::task::LocalSet::new()
         .block_on(
             &rt,
-            reshade.enable_game(
-                &json!(42),
-                &json!("game.exe"),
-                &json!("d3d11"),
-                &json!(true),
-                &json!(""),
+            Rc::new(reshade).enable_game((
+                42,
+                "game.exe".into(),
+                "d3d11".into(),
+                true,
+                String::new(),
                 false,
-            ),
+            )),
         )
-        .unwrap();
+        .unwrap_err();
     assert!(
-        ans["error"]
-            .as_str()
-            .unwrap()
+        ans.message()
             .starts_with("The AutoHDR add-on could not be downloaded"),
         "{ans}"
     );
@@ -130,50 +95,21 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
 fn the_build_is_not_switched_back_while_it_is_being_switched() {
     let (dir, reshade) = with_addon_build("switch-back");
     // the switch to the standard build still runs: games have the add-on build until it ends
-    reshade
-        .settings
-        .borrow_mut()
-        .insert("addon".into(), json!(false));
-    reshade.job.borrow_mut().0 = "Switching ReShade build…".into();
+    let reshade = Rc::new(reshade);
+    reshade.settings.borrow_mut().addon = false;
+    reshade.job.borrow_mut().task = "Switching ReShade build…".into();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     let ans = tokio::task::LocalSet::new()
-        .block_on(&rt, reshade.set_setting(&json!("addon"), &json!(true)))
+        .block_on(&rt, reshade.clone().set_setting(("addon".into(), true)))
         .unwrap();
     assert_eq!(ans["ok"], json!(false), "{ans}");
     assert!(
         ans["error"].as_str().unwrap().starts_with("Wait for"),
         "{ans}"
     );
-    assert_eq!(reshade.setting("addon"), json!(false));
+    assert!(!reshade.settings.borrow().addon);
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-proptest! {
-    #![proptest_config(cases(32))]
-
-    #[test]
-    fn a_saved_renodx_list_keeps_only_files_of_known_authors(
-        mut mods in vec(any_json(), 0..4),
-        known in any::<bool>(),
-        foreign in any_json(),
-    ) {
-        let author = if known { "mqhaji" } else { "eve" };
-        let url = format!("https://{author}.github.io/renodx/renodx-x.addon64");
-        mods.push(json!({"name": "Game", "files": {"64": url, "32": foreign}}));
-        let (dir, reshade) = with_addon_build("saved-list");
-        std::fs::write(reshade.renodx_path(), json!({"mods": mods}).to_string()).unwrap();
-        reshade.start().unwrap();
-        let saved = reshade.renodx.borrow()["mods"].as_array().unwrap().clone();
-        std::fs::remove_dir_all(dir).unwrap();
-        prop_assert_eq!(saved.len(), mods.len());
-        for m in saved.iter().filter(|m| m.is_object()) {
-            let files = m["files"].as_object().unwrap();
-            prop_assert!(files.values().all(renodx::trusted), "{}", m);
-        }
-        let last = if known { json!({"64": url}) } else { json!({}) };
-        prop_assert_eq!(&saved[mods.len() - 1]["files"], &last);
-    }
 }

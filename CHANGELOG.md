@@ -8,6 +8,13 @@ All notable changes to DeckyReshade, newest first.
 
 - **Panel:** the message of an unexpected error no longer names an internal error type.
 
+### 🐛 Fixed
+
+- **Games:** when the plugin's list of games set up is damaged and has no good copy, one bad value no longer blocks
+  every game. Only a game whose folder or files can no longer be read from the list refuses changes and says why; its
+  files stay where they are.
+- **Settings:** values the installed version does not know are kept in the settings file when a setting is changed.
+
 ## [2.0.0] - 2026-12-15
 
 ### ✨ Added
