@@ -151,6 +151,74 @@ fn a_game_is_turned_on_and_off() {
     assert_eq!(rig.reshade.state()["enabled"], json!([]));
 }
 
+/// The whole way of a game whose folder and program have names of an old archive, not UTF-8 ones.
+#[test]
+fn a_game_whose_path_is_not_utf_8_works_like_any_other() {
+    use std::os::unix::ffi::OsStrExt;
+    let rig = Rig::new("not-utf-8");
+    let raw = |bytes: &'static [u8]| std::ffi::OsStr::from_bytes(bytes);
+    let apps = rig.steam.root.join("steamapps");
+    let state =
+        b"\"AppState\"\n{\n\"appid\" \"20\"\n\"name\" \"G\xf3ra\"\n\"installdir\" \"G\xf3ra\"\n}\n";
+    rig.steam.file(&apps.join("appmanifest_20.acf"), state);
+    let folder = apps
+        .join("common")
+        .join(raw(b"G\xf3ra"))
+        .join(raw(b"dane\xb3"));
+    let program = pe(64, &["d3d11.dll"]);
+    rig.steam.file(&folder.join(raw(b"gra\xb1.exe")), &program);
+    rig.steam
+        .file(&folder.join("d3dcompiler_47.dll"), b"the game's own");
+    let user_reg = apps.join("compatdata/20/pfx/user.reg");
+    rig.steam.file(&user_reg, b"WINE REGISTRY Version 2\n");
+    let names = || {
+        let names = std::fs::read_dir(&folder).unwrap();
+        let mut names: Vec<_> = names.map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let before = names();
+    let state = rig.call("scan_games", json!([]))["state"].clone();
+    let shown = state["games"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["appid"] == 20);
+    assert_eq!(shown.unwrap()["name"], "G\u{fffd}ra");
+    let page = rig.call("get_game", json!([20]));
+    let exe = page["exe"].clone();
+    assert_eq!(
+        (&page["ok"], &page["bits"]),
+        (&json!(true), &json!(64)),
+        "{page}"
+    );
+    let on = rig.call("enable_game", json!([20, exe, "dxgi", false, ""]));
+    assert_eq!(on["ok"], true, "{on}");
+    assert_eq!(std::fs::read(folder.join("dxgi.dll")).unwrap(), b"dll");
+    assert!(rig.call("get_game", json!([20]))["others"].is_null());
+    // the list on the disk is JSON and says the same after a restart
+    let list = Manifest::open(rig.reshade.paths.settings_dir.join("manifest.json"));
+    assert_eq!(list.entries, rig.reshade.manifest.borrow().entries);
+    *rig.reshade.manifest.borrow_mut() = list;
+    rig.call("session_started", json!([20]));
+    std::fs::write(folder.join(install::LOG), "log").unwrap();
+    assert_eq!(rig.call("session_ended", json!([20]))["loaded"], true);
+    assert_eq!(rig.call("get_logs", json!([20]))["reshade"], "log");
+    let report = rig.call("save_report", json!([]));
+    assert_eq!(report["ok"], true, "{report}");
+    // still in the list after the library is read again, and an API that needs the prefix
+    rig.call("scan_games", json!([]));
+    let again = rig.call("enable_game", json!([20, exe, "d3d11", false, ""]));
+    assert_eq!(again["ok"], true, "{again}");
+    let off = rig.call("disable_game", json!([20]));
+    assert_eq!((&off["ok"], &off["kept"]), (&json!(true), &json!([])));
+    let mut after = names();
+    after.retain(|name| name != "ReShade.ini" && name != install::LOG);
+    assert_eq!(after, before);
+    let compiler = std::fs::read(folder.join("d3dcompiler_47.dll")).unwrap();
+    assert_eq!(compiler, b"the game's own");
+}
+
 #[test]
 fn another_reshade_is_shown_and_replaced_only_when_asked() {
     let rig = Rig::new("another");
@@ -597,6 +665,46 @@ fn with_a_damaged_list_of_games_nothing_is_changed() {
     refused(&rig.call("remove_data", json!([])), "is damaged");
     assert!(rig.reshade.reshade_root().join("6.5.1-addon").is_dir());
     assert_eq!(rig.files(), before);
+}
+
+/// The files of one of two games cannot be read from a list without a good copy: that game answers why nothing is done
+/// with it and keeps its files and its record, the other one works, and the panel is told at the start.
+#[test]
+fn a_damaged_record_stops_only_its_own_game() {
+    let rig = Rig::new("damaged-record");
+    let other = rig.steam.app(&rig.steam.root, 20, "Other", "Other");
+    rig.steam
+        .file(&other.join("other.exe"), &pe(64, &["d3d11.dll"]));
+    rig.call("scan_games", json!([]));
+    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+    let on = json!([20, "other.exe", "dxgi", false, ""]);
+    assert_eq!(rig.call("enable_game", on.clone())["ok"], true);
+    let list = rig.reshade.paths.settings_dir.join("manifest.json");
+    let saved = || -> Value { serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap() };
+    let mut games = saved();
+    games["20"]["files"]["dxgi.dll"] = Value::Null;
+    let damaged = games["20"].clone();
+    std::fs::write(&list, games.to_string()).unwrap();
+    std::fs::remove_file(list.with_file_name("manifest.json.last-good")).unwrap();
+    *rig.reshade.manifest.borrow_mut() = Manifest::open(list.clone());
+    rig.reshade.save_release().unwrap();
+    rig.run(async {
+        rig.reshade.start_safely().await;
+        Ok(Value::Null)
+    });
+    let state = rig.reshade.state();
+    let told = state["job"]["error"].as_str().unwrap();
+    assert!(told.starts_with("Part of the list of games set up is damaged"));
+    let before = std::fs::read(other.join("dxgi.dll")).unwrap();
+    let why = "this game's folder is damaged";
+    refused(&rig.call("enable_game", on), why);
+    refused(&rig.call("disable_game", json!([20])), why);
+    refused(&rig.call("remove_data", json!([])), "a game may still use");
+    assert_eq!(rig.disable()["ok"], true);
+    assert!(!rig.game.join("dxgi.dll").exists());
+    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+    assert_eq!(std::fs::read(other.join("dxgi.dll")).unwrap(), before);
+    assert_eq!(saved()["20"], damaged);
 }
 
 #[test]

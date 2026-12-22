@@ -4,6 +4,11 @@ All notable changes to DeckyReshade, newest first.
 
 ## [Unreleased]
 
+### ✨ Added
+
+- **Games:** a game whose folder or program has a name in an old character set (not UTF-8) can be turned on like any
+  other.
+
 ### 🔧 Changed
 
 - **Panel:** the message of an unexpected error no longer names an internal error type.

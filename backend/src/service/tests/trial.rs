@@ -98,7 +98,7 @@ struct Change {
 }
 
 const ANOTHER: &str = "crosire's ReShade version '5.9.2.1758'";
-const CODE_BACKUP: &str = "dxgi.dll.deckyreshade-backup";
+const ANOTHER_BACKUP: &str = "dxgi.dll.deckyreshade-backup";
 
 fn on(rig: &Rig) {
     let answer = rig.call("enable_game", json!([10, "game.exe", "dxgi", false, ""]));
@@ -418,13 +418,13 @@ fn check_users_files(rig: &Rig, had_another: bool, at: &str) {
     let compiler = install::COMPILER;
     let aside = format!("{compiler}.deckyreshade-backup");
     assert!(is(compiler, own) || is(&aside, own), "{at}: compiler lost");
-    let another = is("dxgi.dll", ANOTHER) || is(CODE_BACKUP, ANOTHER);
+    let another = is("dxgi.dll", ANOTHER) || is(ANOTHER_BACKUP, ANOTHER);
     assert!(another || !had_another, "{at}: ReShade lost");
 }
 
 fn has_another(rig: &Rig) -> bool {
     let is = |name| std::fs::read(rig.game.join(name)).is_ok_and(|d| d == ANOTHER.as_bytes());
-    is("dxgi.dll") || is(CODE_BACKUP)
+    is("dxgi.dll") || is(ANOTHER_BACKUP)
 }
 
 /// One trouble, then the same call again; false when the trouble never came.
