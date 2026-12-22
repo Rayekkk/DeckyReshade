@@ -39,26 +39,31 @@ pub fn text(path: &Path) -> String {
     decode(path.as_os_str().as_encoded_bytes())
 }
 
+/// The bytes a text from `decode` was made of.
+fn bytes(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match hidden(c) {
+            true => bytes.push((u32::from(c) - BASE) as u8),
+            false => bytes.extend(c.encode_utf8(&mut [0; 4]).bytes()),
+        }
+    }
+    bytes
+}
+
 /// The path a text from `decode` or `text` stands for.
 pub fn path(text: &str) -> PathBuf {
     #[cfg(unix)]
     if text.chars().any(hidden) {
         use std::os::unix::ffi::OsStringExt;
-        let mut bytes = Vec::with_capacity(text.len());
-        for c in text.chars() {
-            match hidden(c) {
-                true => bytes.push((u32::from(c) - BASE) as u8),
-                false => bytes.extend(c.encode_utf8(&mut [0; 4]).bytes()),
-            }
-        }
-        return std::ffi::OsString::from_vec(bytes).into();
+        return std::ffi::OsString::from_vec(bytes(text)).into();
     }
     PathBuf::from(text)
 }
 
-/// A name for the panel: what has no readable character shows as U+FFFD.
+/// A name for the panel: bytes that are not UTF-8 show as U+FFFD.
 pub fn shown(text: &str) -> String {
-    text.replace(hidden, "\u{FFFD}")
+    String::from_utf8_lossy(&bytes(text)).into_owned()
 }
 
 #[cfg(all(test, unix))]
@@ -82,6 +87,7 @@ mod tests {
         }
         assert_eq!(text(Path::new("/gry/Zażółć")), "/gry/Zażółć");
         assert_eq!(shown(&decode(b"Caf\xe9")), "Caf\u{FFFD}");
+        assert_eq!(shown(&decode("\u{F780}".as_bytes())), "\u{F780}");
     }
 
     proptest! {
@@ -97,7 +103,7 @@ mod tests {
             let original = Path::new(std::ffi::OsStr::from_bytes(&bytes));
             let kept = text(original);
             prop_assert_eq!(path(&kept), original);
-            prop_assert!(!shown(&kept).contains(hidden));
+            prop_assert_eq!(shown(&kept), String::from_utf8_lossy(&bytes));
             if let Ok(utf8) = std::str::from_utf8(&bytes) && !utf8.contains(hidden) {
                 prop_assert_eq!(kept, utf8);
             }
