@@ -64,8 +64,7 @@ Known differences from 1.1.0, not in the cases:
 - An executable or a game folder whose path is not UTF-8: 1.1.0 offered it with `\udcXX` escapes and then failed to save
   the game when it was turned on; the Rust backend turns it on and keeps each of those bytes in the list as NUL and a
   private-use character (`backend/src/paths.rs`). A UTF-8 path is written as 1.1.0 wrote it, whatever is in it.
-  After going back to 1.1.0, such a folder (with NUL) stops a version switch there for the games after it in the list;
-  deliberate, only these folders are affected.
+  After going back to 1.1.0, a version switch there can stop at a game in a folder that is not UTF-8; deliberate.
 - The Wine setting of an OpenGL or DirectX 10 game is in the list on the disk before it is in `user.reg`; 1.1.0 did it the
   other way round, so a stop between the two left the setting there for good. A game that was on without one and is cut
   off there is turned off at the next start.

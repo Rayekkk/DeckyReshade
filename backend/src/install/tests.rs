@@ -299,9 +299,18 @@ const SETTING: &str = "\"dxgi\"=\"native,builtin\"";
 #[cfg(unix)]
 const NO_WINE_SETTING: &str = "WINE REGISTRY Version 2\n\n[Software\\\\Other] 1\n\"a\"=\"b\"\n";
 
+/// The start after a cut-off turn-on: `finish` can clean up, or something runs in the prefix, or the game's folder is not
+/// there.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Start {
+    Clean,
+    Busy,
+    NoFolder,
+}
+
 /// The same for a game with a Wine setting, cut off at every step: what the plugin added goes, the same setting of the
-/// user's stays. When the next start could not clean up (something runs in the prefix), turning the game on again makes
-/// the setting if it is missing.
+/// user's stays. When the next start could not clean up, turning the game on again makes the setting if it is missing.
 #[cfg(unix)]
 fn cut_a_wine_setting(registry: &str, was_on: bool) {
     use crate::tests::Running;
@@ -331,8 +340,13 @@ fn cut_a_wine_setting(registry: &str, was_on: bool) {
     fault::clear();
     assert!(dir.read("prefix/pfx/user.reg").contains(SETTING));
     for step in 0..steps {
-        for (kill, cleaned) in [(true, true), (true, false), (false, true)] {
-            let at = format!("step {step}, kill {kill}, cleaned {cleaned}");
+        for (kill, start) in [
+            (true, Start::Clean),
+            (true, Start::Busy),
+            (true, Start::NoFolder),
+            (false, Start::Clean),
+        ] {
+            let at = format!("step {step}, kill {kill}, {start:?}");
             let dir = ready();
             let mut manifest = dir.manifest();
             match kill {
@@ -347,13 +361,24 @@ fn cut_a_wine_setting(registry: &str, was_on: bool) {
             }
             let mut next = dir.manifest();
             assert_eq!(next.problem, "", "{at}");
-            let game = (!cleaned).then(|| Running::new("sh", ("WINEPREFIX", &dir.text("prefix"))));
+            let game = match start {
+                Start::Clean => None,
+                Start::Busy => Some(Running::new("sh", ("WINEPREFIX", &dir.text("prefix")))),
+                Start::NoFolder => {
+                    std::fs::rename(dir.at("game"), dir.at("card out")).unwrap();
+                    None
+                }
+            };
             finish(&mut next);
             drop(game);
-            if !cleaned {
+            if start == Start::NoFolder {
+                std::fs::rename(dir.at("card out"), dir.at("game")).unwrap();
+            }
+            if start != Start::Clean {
                 turn_on(&dir, &mut next).unwrap();
                 let set = dir.read("prefix/pfx/user.reg").contains(SETTING);
                 assert!(set, "{at}: on without its Wine setting");
+                finish(&mut next); // the start after that, which takes out the temp files
             }
             match next.entries.get(&70) {
                 None => dir.assert_off(&at),
