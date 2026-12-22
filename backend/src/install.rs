@@ -41,7 +41,7 @@ pub const LOG: &str = "ReShade.log";
 const ENGINE_INI: &str = "Engine.ini";
 /// a file set aside while ours is in its place: the game's own compiler or another ReShade
 const BACKUP: &str = ".deckyreshade-backup";
-/// the temp files of 1.x, and of copy2
+/// the temp files of 1.x, and of `copy_whole`
 const OLD_TMP: &str = ".reshade-tmp";
 /// the prefix's HKEY_CURRENT_USER
 const REGISTRY: &str = "user.reg";
@@ -63,7 +63,7 @@ pub type Sources = Vec<(String, PathBuf)>;
 /// Values of an INI file: section -> key -> value.
 pub type IniValues = IndexMap<String, IndexMap<String, String>>;
 
-/// `os.path.join(a, b)` of text paths.
+/// `b` in the folder `a`; `b` alone when it starts at the root.
 pub fn join(a: &str, b: &str) -> String {
     if b.starts_with('/') || a.is_empty() {
         b.to_owned()
@@ -74,7 +74,7 @@ pub fn join(a: &str, b: &str) -> String {
     }
 }
 
-/// `os.path.dirname`.
+/// The folder a path is in, "" for a name alone.
 pub fn dirname(path: &str) -> String {
     match path.rfind('/') {
         Some(at) => {
@@ -88,7 +88,7 @@ pub fn dirname(path: &str) -> String {
     }
 }
 
-/// `os.path.basename`.
+/// The last part of a path.
 pub fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -266,7 +266,7 @@ pub fn wine_prefix(game: &Game, steam_root: &Path) -> String {
     String::new()
 }
 
-/// `path` from the root, as realpath wants it.
+/// `path` from the root, for `dk::fs::realpath`.
 pub fn absolute(path: PathBuf) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
@@ -348,7 +348,13 @@ fn find_section(lines: &[Vec<u8>], exe: &str) -> Option<(usize, usize)> {
 
 /// Wine loads dll from the game folder first, for this executable only. `Ok(true)` when we added it, `Ok(false)` when
 /// the same value was already there (not ours to take away). Another value for the DLL is the user's: refused.
-fn set_dll_override(prefix: &str, exe: &str, dll: &str) -> Result<bool, Error> {
+/// `record` runs only when the value is not there, right before it is added.
+fn set_dll_override(
+    prefix: &str,
+    exe: &str,
+    dll: &str,
+    record: impl FnOnce() -> Result<(), Error>,
+) -> Result<bool, Error> {
     if !EXE_NAME.is_match(exe) {
         // Wine would escape other characters in the key
         return Err(Error::refusal(format!(
@@ -385,6 +391,7 @@ fn set_dll_override(prefix: &str, exe: &str, dll: &str) -> Result<bool, Error> {
             lines.insert(end, value);
         }
     }
+    record()?;
     save_registry(prefix, &lines)?;
     Ok(true)
 }
@@ -628,7 +635,7 @@ fn chmod(path: &Path, mode: u32) -> Result<(), Error> {
 }
 
 /// A copy with the mode and the times of the file, whole or not there at all.
-fn copy2(src: &Path, dst: &Path) -> Result<(), Error> {
+fn copy_whole(src: &Path, dst: &Path) -> Result<(), Error> {
     let tmp = old_tmp(dst);
     let _ = std::fs::remove_file(&tmp); // a read-only one of a kill could not be written over
     let result = (|| -> Result<(), Error> {
@@ -981,18 +988,28 @@ impl Change<'_> {
             return Err(Error::refusal(CLOSE_FIRST));
         }
         let exe = basename(setup.exe);
-        let added = set_dll_override(setup.prefix, exe, setup.api)
-            .map_err(|e| wrap("could not change the game's Wine settings", e))?;
-        if !added {
-            return Ok(());
+        let before = self.entry.clone();
+        // recorded first, and only when the user does not have the same setting: what is recorded is ours to take out
+        let record = || {
+            self.entry.wine = Some(Wine {
+                prefix: setup.prefix.to_owned(),
+                exe: exe.to_owned(),
+                dll: setup.api.to_owned(),
+            });
+            self.entry.enabled_at = None; // also in a game that was on: cut off here, finish cleans up
+            self.save()
+        };
+        let set = set_dll_override(setup.prefix, exe, setup.api, record);
+        if set.is_err() && self.entry.wine.is_some() {
+            self.entry = before.clone();
+            let _ = self.save(); // the first error is the one to report
         }
-        // recorded before any file is copied, so a failure later can still be undone
-        self.entry.wine = Some(Wine {
-            prefix: setup.prefix.to_owned(),
-            exe: exe.to_owned(),
-            dll: setup.api.to_owned(),
-        });
-        self.save()
+        let set = set.map_err(|e| wrap("could not change the game's Wine settings", e))?;
+        if set && before.enabled_at.is_some() {
+            self.entry.enabled_at = before.enabled_at; // on as before, whatever comes of the rest
+            self.save()?;
+        }
+        Ok(())
     }
 
     fn set_aside(&mut self, files: &Files) -> Result<(), Error> {
@@ -1072,7 +1089,7 @@ impl Change<'_> {
         });
         self.save()?;
         if data.is_some() {
-            copy2(&file, &backup)?;
+            copy_whole(&file, &backup)?;
         }
         let options = WriteOptions {
             mode: Some(0o444),
@@ -1331,7 +1348,7 @@ fn turn_off(
     let (mut files, mut backups) = (entry.files.clone(), entry.backups.clone());
     let again = again.filter(|setup| setup.target() == entry.target_dir && !backups.is_empty());
     let held = again.map(|setup| (setup, std::mem::take(&mut backups)));
-    hand_over(manifest, appid, &entry.target_dir, &mut files, &mut backups);
+    hand_over(manifest, appid, &entry, &mut files, &mut backups);
     take_out(&entry, &files, &mut kept);
     put_back(&folder, &backups, &mut kept);
     if undo_engine_ini(&mut entry, &mut kept).is_err() {
@@ -1410,13 +1427,14 @@ fn another_put(manifest: &Manifest, appid: u64, target_dir: &str, name: &str) ->
 fn hand_over(
     manifest: &mut Manifest,
     appid: u64,
-    target_dir: &str,
+    entry: &Entry,
     files: &mut Files,
     backups: &mut Files,
 ) {
+    let target_dir = &entry.target_dir;
     let folder = path(target_dir);
     let others = manifest.entries.iter_mut();
-    for (_, other) in others.filter(|(id, e)| **id != appid && e.target_dir == target_dir) {
+    for (_, other) in others.filter(|(id, e)| **id != appid && e.target_dir == *target_dir) {
         files.retain(|name, sha256| {
             let used = other.theirs.contains(name)
                 || other.files.contains_key(name)
@@ -1429,9 +1447,11 @@ fn hand_over(
             if backups.contains_key(name) && !lexists(&file) {
                 return true; // a replacement that failed: the file set aside goes back, and the other's page tells
             }
-            // of two records the one of the file that is there now
-            let current = dk::fs::sha256_file(&file).is_ok_and(|found| found == *sha256);
-            if current || !other.files.contains_key(name) {
+            // the record of the file that is there now: the one before when a new build did not get written
+            let found = dk::fs::sha256_file(&file).ok();
+            if let Some(ours) = found.filter(|found| entry.wrote(name, found)) {
+                other.files.insert(name.clone(), ours);
+            } else if !other.files.contains_key(name) {
                 other.files.insert(name.clone(), sha256.clone());
             }
             if let Some(aside) = backups.shift_remove(name) {

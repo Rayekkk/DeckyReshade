@@ -27,12 +27,12 @@ fn a_wine_setting_is_added_and_taken_back() {
         "WINE REGISTRY Version 2\n\n[Software\\\\Wine\\\\DllOverrides] 1\n\"x\"=\"native\"\n";
     std::fs::write(&reg, before).unwrap();
     let prefix = dir.to_string_lossy().into_owned();
-    assert!(set_dll_override(&prefix, "game.exe", "opengl32").unwrap());
+    assert!(set_dll_override(&prefix, "game.exe", "opengl32", || Ok(())).unwrap());
     let text = std::fs::read_to_string(&reg).unwrap();
     assert!(text.contains("[Software\\\\Wine\\\\AppDefaults\\\\game.exe\\\\DllOverrides] "));
     assert!(text.ends_with("\"opengl32\"=\"native,builtin\"\n"));
-    assert!(!set_dll_override(&prefix, "game.exe", "opengl32").unwrap());
-    assert!(set_dll_override(&prefix, "bad\"name.exe", "opengl32").is_err());
+    assert!(!set_dll_override(&prefix, "game.exe", "opengl32", || Ok(())).unwrap());
+    assert!(set_dll_override(&prefix, "bad\"name.exe", "opengl32", || Ok(())).is_err());
     remove_dll_override(&prefix, "game.exe", "opengl32").unwrap();
     assert_eq!(std::fs::read_to_string(&reg).unwrap(), before);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -292,6 +292,124 @@ fn a_new_build_names_the_games_it_could_not_reach() {
     dir.remove("game/dxgi.dll");
     let done = refresh(&mut manifest, |_| Ok(dir.sources()));
     assert_eq!(done, refreshed(0, &[], &[]));
+}
+
+/// The same for a game with a Wine setting, whether it was off or already on without one: what the plugin added goes, the
+/// same setting of the user's stays.
+#[test]
+#[cfg(unix)]
+fn a_wine_setting_cut_at_any_step_is_never_left_behind() {
+    let without = "WINE REGISTRY Version 2\n\n[Software\\\\Other] 1\n\"a\"=\"b\"\n";
+    let users = format!(
+        "{without}\n{} 1\n\"dxgi\"=\"native,builtin\"\n",
+        section("game.exe")
+    );
+    for (registry, was_on) in [(without, false), (without, true), (&users, false)] {
+        let ready = || {
+            let dir = Dir::new();
+            std::fs::create_dir_all(dir.at("prefix/pfx")).unwrap();
+            dir.write("prefix/pfx/user.reg", registry);
+            if was_on {
+                dir.enable(&mut dir.manifest()).unwrap();
+            }
+            dir
+        };
+        let turn_on = |dir: &Dir, manifest: &mut Manifest| {
+            let prefix = dir.text("prefix");
+            enable(
+                manifest,
+                &Setup {
+                    prefix: &prefix,
+                    ..dir.setup(&dir.game(70, "game"), |_| {})
+                },
+            )
+        };
+        let dir = ready();
+        fault::record();
+        turn_on(&dir, &mut dir.manifest()).unwrap();
+        let steps = fault::steps().len();
+        fault::clear();
+        assert!(
+            dir.read("prefix/pfx/user.reg")
+                .contains("\"dxgi\"=\"native,builtin\"")
+        );
+        for step in 0..steps {
+            for kill in [true, false] {
+                let at = format!("step {step}, kill {kill}, was on {was_on}, {registry}");
+                let dir = ready();
+                let mut manifest = dir.manifest();
+                match kill {
+                    true => fault::kill_at_step(step),
+                    false => fault::fail_at_step(step, fault::ENOSPC),
+                }
+                let _ = turn_on(&dir, &mut manifest);
+                fault::clear();
+                if was_on && !kill {
+                    let on =
+                        |m: &Manifest| m.entries.get(&70).is_some_and(|e| e.enabled_at.is_some());
+                    assert!(on(&manifest), "{at}: a game that was on stays on");
+                }
+                let mut next = dir.manifest();
+                assert_eq!(next.problem, "", "{at}");
+                finish(&mut next);
+                match next.entries.get(&70) {
+                    None => dir.assert_off(&at),
+                    Some(entry) => {
+                        dir.assert_on(&at);
+                        let set = dir.read("prefix/pfx/user.reg") != registry;
+                        assert_eq!(entry.wine.is_some(), set, "{at}");
+                    }
+                }
+                let _ = disable(&mut next, 70);
+                assert_eq!(dir.read("prefix/pfx/user.reg"), registry, "{at}");
+            }
+        }
+    }
+}
+
+/// A new build that did not get into a folder two entries share: whichever is turned off first, the last one takes our
+/// older DLL out and puts the other ReShade back.
+#[test]
+#[cfg(unix)]
+fn a_new_build_cut_in_a_shared_folder_leaves_nothing_of_ours() {
+    let ready = || {
+        let dir = Dir::new();
+        dir.write("game/dxgi.dll", ANOTHER);
+        let mut manifest = dir.manifest();
+        replace(&dir, &mut manifest).unwrap();
+        shortcut(&dir, &mut manifest, false).unwrap();
+        dir.write("src/dxgi.dll", "ReShade v2");
+        dir
+    };
+    let dir = ready();
+    fault::record();
+    assert_eq!(
+        refresh(&mut dir.manifest(), |_| Ok(dir.sources())).updated,
+        1
+    );
+    let steps = fault::steps().len();
+    fault::clear();
+    for step in 0..steps {
+        for kill in [true, false] {
+            for order in [[70, 71], [71, 70]] {
+                let at = format!("step {step}, kill {kill}, {order:?}");
+                let dir = ready();
+                match kill {
+                    true => fault::kill_at_step(step),
+                    false => fault::fail_at_step(step, fault::ENOSPC),
+                }
+                refresh(&mut dir.manifest(), |_| Ok(dir.sources()));
+                fault::clear();
+                let mut manifest = dir.manifest();
+                finish(&mut manifest);
+                for appid in order {
+                    assert_eq!(disable(&mut manifest, appid).unwrap(), [""; 0], "{at}");
+                }
+                assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+                assert!(!dir.at(ANOTHER_BACKUP).exists(), "{at}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -1185,6 +1303,22 @@ fn an_engine_ini_the_game_did_not_have_goes_again() {
 }
 
 #[test]
+#[cfg(unix)]
+fn an_engine_ini_comes_back_with_its_mode() {
+    for mode in [0o444, 0o600] {
+        let dir = Dir::new();
+        let ini = dir.at("cfg/Engine.ini");
+        chmod(&ini, mode).unwrap();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        assert!(dir.read("cfg/Engine.ini").contains("r.HDR=1"));
+        assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
+        assert_eq!(dir.read("cfg/Engine.ini"), "[Core]\r\na=1\r\n");
+        assert_eq!(mode_of(&ini).unwrap(), mode, "{mode:o}");
+    }
+}
+
+#[test]
 fn an_engine_ini_that_cannot_be_changed_safely_stops_the_turn_on() {
     let dir = Dir::new();
     let mut manifest = dir.manifest();
@@ -1349,7 +1483,7 @@ fn a_wine_setting_at_the_edge_of_the_file_is_taken_back_alone() {
         (format!("{ours}\n\n[Next] 1\n"), "\n[Next] 1\n"),
     ] {
         let reg = dir.file("pfx/user.reg", &text);
-        assert!(!set_dll_override(&prefix, "game.exe", "opengl32").unwrap());
+        assert!(!set_dll_override(&prefix, "game.exe", "opengl32", || Ok(())).unwrap());
         remove_dll_override(&prefix, "game.exe", "opengl32").unwrap();
         assert_eq!(std::fs::read_to_string(reg).unwrap(), after, "{text}");
     }
@@ -1817,7 +1951,7 @@ proptest! {
         let dir = Scratch::new("registry");
         let reg = dir.file("pfx/user.reg", &text);
         let prefix = s(&dir.0);
-        let set = set_dll_override(&prefix, &exe, dll);
+        let set = set_dll_override(&prefix, &exe, dll, || Ok(()));
         match there.filter(|_| own.is_some()) {
             Some("native,builtin") => prop_assert!(!set.unwrap()),
             Some(_) => prop_assert!(set.is_err()),
@@ -1828,7 +1962,7 @@ proptest! {
                 prop_assert!(lines[start + 1..end].contains(&ours));
                 let old: Vec<Vec<u8>> = text.split(|b| *b == b'\n').map(<[u8]>::to_vec).collect();
                 prop_assert!(in_order(&old, &lines));
-                prop_assert!(!set_dll_override(&prefix, &exe, dll).unwrap(), "added once");
+                prop_assert!(!set_dll_override(&prefix, &exe, dll, || Ok(())).unwrap(), "added once");
                 remove_dll_override(&prefix, &exe, dll).unwrap();
             }
         }
@@ -1844,10 +1978,10 @@ proptest! {
         let dir = Scratch::new("bad-registry");
         let reg = dir.file("pfx/user.reg", &data);
         let prefix = s(&dir.0);
-        prop_assert!(set_dll_override(&prefix, &bad, "d3d10").is_err());
+        prop_assert!(set_dll_override(&prefix, &bad, "d3d10", || Ok(())).is_err());
         remove_dll_override(&prefix, "game.exe", "d3d10").unwrap();
         prop_assert!(std::fs::read(&reg).unwrap() == data);
-        prop_assert!(set_dll_override(&prefix, "game.exe", "d3d10").unwrap());
+        prop_assert!(set_dll_override(&prefix, "game.exe", "d3d10", || Ok(())).unwrap());
         remove_dll_override(&prefix, "game.exe", "d3d10").unwrap();
         let after = std::fs::read(&reg).unwrap();
         // at most the line end its last line did not have

@@ -15,6 +15,10 @@ All notable changes to DeckyReshade, newest first.
 
 ### 🐛 Fixed
 
+- **Games:** when switching the ReShade version was cut off (a full disk, a power loss) and a game shares its folder with
+  a non-Steam shortcut, turning both off no longer leaves the older ReShade DLL there and another ReShade set aside.
+- **Games:** the Wine setting of an OpenGL or DirectX 10 game no longer stays behind for good when turning ReShade on is
+  cut off right after the setting was made.
 - **Plugin:** after an internal error a download no longer shows as running until Decky is restarted, and the list of
   games set up shows what was really done.
 - **Settings:** values the installed version does not know are kept in the settings file when a setting is changed.
