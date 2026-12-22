@@ -1000,15 +1000,16 @@ impl Change<'_> {
             self.save()
         };
         let set = set_dll_override(setup.prefix, exe, setup.api, record);
-        if set.is_err() && self.entry.wine.is_some() {
-            self.entry = before.clone();
+        let recorded = self.entry.wine.clone();
+        if set.is_err() && recorded.is_some() {
+            self.entry = before;
             let _ = self.save(); // the first error is the one to report
-        }
-        let set = set.map_err(|e| wrap("could not change the game's Wine settings", e))?;
-        if set && before.enabled_at.is_some() {
-            self.entry.enabled_at = before.enabled_at; // on as before, whatever comes of the rest
+        } else if recorded.is_some() && before.enabled_at.is_some() {
+            self.entry = before; // on as before, whatever comes of the rest
+            self.entry.wine = recorded;
             self.save()?;
         }
+        set.map_err(|e| wrap("could not change the game's Wine settings", e))?;
         Ok(())
     }
 
