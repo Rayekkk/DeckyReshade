@@ -3,12 +3,27 @@
 
 //! What the tests of several files share.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 
 use dk::net::Cancel;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use serde_json::Value;
+
+thread_local! {
+    /// How many more times this thread saves a list of games before it panics there.
+    pub(crate) static SAVES: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// `Manifest::save` calls this first.
+pub(crate) fn on_save() {
+    assert_ne!(
+        SAVES.replace(SAVES.get().and_then(|n| n.checked_sub(1))),
+        Some(0),
+        "on trial"
+    );
+}
 
 /// What the call answers when the plugin is already stopping: no request is sent.
 pub(crate) fn stopped<T>(

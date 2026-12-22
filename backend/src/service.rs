@@ -201,8 +201,24 @@ impl Reshade {
         }
     }
 
+    /// `start`, in a task of its own: after a panic in it the calls still work, on what was read by then.
+    pub async fn start_safely(self: &Rc<Self>) {
+        let plugin = self.clone();
+        if tokio::task::spawn_local(async move { plugin.start() })
+            .await
+            .is_err()
+        {
+            error!("start: {}", dk::panicked());
+            self.read_list_again();
+        }
+    }
+
     /// Everything before the background tasks.
     pub fn start(&self) {
+        // first: the calls need them, whatever comes of the rest
+        *self.settings.borrow_mut() = Settings::load(&self.settings_path());
+        *self.release.borrow_mut() = Release::load(&self.release_path());
+        *self.renodx.borrow_mut() = RenodxList::load(&self.renodx_path());
         for path in [
             self.reshade_root(),
             self.shaders_root(),
@@ -234,9 +250,6 @@ impl Reshade {
         for name in install::finish(&mut self.manifest.borrow_mut()) {
             info!("{name}: turning ReShade on or off was cut off; it is off now");
         }
-        *self.settings.borrow_mut() = Settings::load(&self.settings_path());
-        *self.release.borrow_mut() = Release::load(&self.release_path());
-        *self.renodx.borrow_mut() = RenodxList::load(&self.renodx_path());
         let manifest = self.manifest.borrow();
         if !manifest.recovered.is_empty() {
             warn!("manifest.json: {}", manifest.recovered);
@@ -551,19 +564,35 @@ impl Reshade {
     }
 
     /// Copying game files and hashing them, off the thread that answers the panel.
-    /// The caller holds `lock`; the others read the list as it was until this ends, also when it fails.
+    /// The caller holds `lock`; the others read the list as it was until this ends. After a failure or a panic the list
+    /// is read from the disk again: only there is what was really done.
     async fn change<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Manifest) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
         let mut manifest = self.manifest.borrow().clone();
-        let (manifest, result) = dk::blocking(move || {
-            let result = work(&mut manifest);
-            Ok((manifest, result))
-        })
-        .await?;
-        *self.manifest.borrow_mut() = manifest;
-        result
+        #[cfg(all(test, unix))]
+        let work = tests::trial::on_trial(work);
+        let done = dk::blocking(move || work(&mut manifest).map(|done| (manifest, done))).await;
+        match done {
+            Ok((manifest, done)) => {
+                *self.manifest.borrow_mut() = manifest;
+                Ok(done)
+            }
+            Err(e) => {
+                self.read_list_again();
+                Err(e)
+            }
+        }
+    }
+
+    fn read_list_again(&self) {
+        let list = self.manifest.borrow().read_again();
+        if list.problem.is_empty() {
+            *self.manifest.borrow_mut() = list;
+        } else {
+            error!("manifest.json, read again: {}", list.problem); // what is known still says how to undo it
+        }
     }
 
     /// Downloads in flight are cancelled, background tasks stop and no job starts any more.

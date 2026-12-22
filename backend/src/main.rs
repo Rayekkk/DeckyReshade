@@ -173,7 +173,7 @@ fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
             on(r, Reshade::perform_update),
         )
         .on_main(move || async move {
-            boot.start();
+            boot.start_safely().await;
             ready.set();
             boot.start_tasks();
         })

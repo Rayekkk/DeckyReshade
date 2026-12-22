@@ -38,7 +38,7 @@ impl Rig {
         rig
     }
 
-    fn run(&self, call: impl Future<Output = Result<Value, Error>>) -> Value {
+    pub fn run(&self, call: impl Future<Output = Result<Value, Error>>) -> Value {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

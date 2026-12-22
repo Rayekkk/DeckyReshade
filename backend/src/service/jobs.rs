@@ -22,7 +22,7 @@ pub enum Work {
 impl Reshade {
     /// Run work as the one job the panel follows (state.job). A failure is answered and also kept in state.job.error
     /// (not when quiet: the startup auto-update).
-    pub async fn job(&self, label: &str, quiet: bool, work: Work) -> Value {
+    pub async fn job(self: &Rc<Self>, label: &str, quiet: bool, work: Work) -> Value {
         if self.stopping.get() {
             return fail("DeckyReshade is stopping.", Some(self.state()));
         }
@@ -37,11 +37,13 @@ impl Reshade {
         };
         self.note.take();
         info!("job started: {label}");
-        let result = {
-            let _lock = self.lock.lock().await;
-            self.run(work).await
-        };
-        // any failure must end the job, or the panel would wait for it forever
+        // in a task of its own: any failure, a panic too, must end the job, or the panel would wait for it forever
+        let plugin = self.clone();
+        let task = tokio::task::spawn_local(async move {
+            let _lock = plugin.lock.lock().await;
+            plugin.run(work).await
+        });
+        let result = task.await.unwrap_or_else(|_| Err(dk::panicked()));
         let mut job = Job::default();
         let failed = match result {
             Ok(()) => {

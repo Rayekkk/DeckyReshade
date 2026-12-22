@@ -392,7 +392,14 @@ impl Manifest {
         }
     }
 
+    /// The list as the file has it now: a change that stopped halfway saved there what it did.
+    pub fn read_again(&self) -> Self {
+        Self::open(self.path.clone())
+    }
+
     pub fn save(&mut self) -> Result<(), Error> {
+        #[cfg(test)]
+        crate::tests::on_save();
         if !self.problem.is_empty() {
             return Err(Error::refusal(self.problem.clone()));
         }

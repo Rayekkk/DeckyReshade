@@ -4,6 +4,8 @@ use super::*;
 
 #[cfg(unix)] // game paths are Linux ones
 mod calls;
+#[cfg(unix)]
+pub mod trial;
 
 /// The plugin with ReShade's add-on build installed, in a folder of its own.
 fn with_addon_build(name: &str) -> (PathBuf, Reshade) {
