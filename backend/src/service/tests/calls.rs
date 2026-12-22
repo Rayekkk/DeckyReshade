@@ -105,6 +105,29 @@ impl Rig {
     }
 }
 
+/// A process of the game: `sleep` with this in its environment, killed with the value.
+pub struct Running(std::process::Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+}
+
+pub fn running(name: &str, value: &Path) -> Running {
+    let mut sleep = std::process::Command::new("sleep");
+    let game = Running(sleep.arg("60").env(name, value).spawn().unwrap());
+    // Linux shows a new process's environment only a moment after it started
+    let environ = format!("/proc/{}/environ", game.0.id());
+    let started = std::time::Instant::now();
+    while std::fs::read(&environ).unwrap().is_empty() {
+        assert!(started.elapsed().as_secs() < 10, "{environ} stays empty");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    game
+}
+
 fn refused(answer: &Value, why: &str) {
     assert_eq!(answer["ok"], false, "{answer}");
     let error = answer["error"].as_str().unwrap();
@@ -217,6 +240,70 @@ fn a_game_whose_path_is_not_utf_8_works_like_any_other() {
     assert_eq!(after, before);
     let compiler = std::fs::read(folder.join("d3dcompiler_47.dll")).unwrap();
     assert_eq!(compiler, b"the game's own");
+}
+
+/// 1.x wrote every folder as it is, also one with characters that look like this version's hidden bytes.
+#[test]
+fn a_folder_with_private_characters_is_the_one_1_x_wrote() {
+    let rig = Rig::new("private");
+    let folder = rig.game.join("dane \u{F7E9}\u{F780}");
+    rig.steam
+        .file(&folder.join("gra \u{F7FF}.exe"), &pe(64, &["d3d11.dll"]));
+    let another = "crosire's ReShade version '5.9.2.1758'";
+    std::fs::write(folder.join("dxgi.dll"), another).unwrap();
+    let exe = "dane \u{F7E9}\u{F780}/gra \u{F7FF}.exe";
+    let on = rig.enable_over(exe, "dxgi", false, "", true);
+    assert_eq!(on["ok"], true, "{on}");
+    let list = rig.reshade.paths.settings_dir.join("manifest.json");
+    let saved: Value = serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+    assert_eq!(saved["10"]["target_dir"], folder.to_str().unwrap());
+    assert_eq!(saved["10"]["exe"], exe);
+    *rig.reshade.manifest.borrow_mut() = Manifest::open(list);
+    let off = rig.disable();
+    assert_eq!((&off["ok"], &off["kept"]), (&json!(true), &json!([])));
+    assert_eq!(
+        std::fs::read_to_string(folder.join("dxgi.dll")).unwrap(),
+        another
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3); // with ReShade.ini, which stays
+}
+
+/// Asked once for a game: its tool may put the other ReShade back, and turning on again sets it aside again.
+#[test]
+fn a_reshade_replaced_once_is_not_asked_about_again() {
+    let rig = Rig::new("once");
+    let dll = rig.game.join("dxgi.dll");
+    std::fs::write(rig.game.join("two.exe"), pe(64, &["d3d11.dll"])).unwrap();
+    let theirs = "crosire's ReShade version '5.9.2.1758'";
+    std::fs::write(&dll, theirs).unwrap();
+    refused(
+        &rig.enable("game.exe", "dxgi", false, ""),
+        "did not put there",
+    );
+    let answer = rig.enable_over("game.exe", "dxgi", false, "", true);
+    assert_eq!(answer["ok"], true, "{answer}");
+    for (exe, sha256) in [("game.exe", None), ("two.exe", None), ("two.exe", Some(""))] {
+        std::fs::write(&dll, theirs).unwrap();
+        if let Some(typed) = sha256 {
+            let list = &mut rig.reshade.manifest.borrow_mut().entries;
+            list[&10].backups.insert("dxgi.dll".into(), typed.into());
+        }
+        let answer = rig.enable(exe, "dxgi", false, "");
+        assert_eq!(answer["ok"], true, "{exe}: {answer}");
+        assert_eq!(std::fs::read(&dll).unwrap(), b"dll", "{exe}");
+    }
+    assert_eq!(rig.disable()["kept"], json!([]));
+    assert_eq!(std::fs::read_to_string(&dll).unwrap(), theirs);
+}
+
+#[test]
+fn turning_off_names_the_file_the_user_changed() {
+    let rig = Rig::new("kept");
+    let dll = rig.game.join("dxgi.dll");
+    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+    std::fs::write(&dll, "mine").unwrap();
+    assert_eq!(rig.disable(), json!({"ok": true, "kept": ["dxgi.dll"]}));
+    assert_eq!(std::fs::read(&dll).unwrap(), b"mine");
 }
 
 #[test]
@@ -512,21 +599,9 @@ fn an_opengl_game_gets_a_wine_setting_only_while_it_is_closed() {
         ("STEAM_COMPAT_DATA_PATH", prefix.clone()),
         ("WINEPREFIX", prefix.join("pfx")),
     ] {
-        let mut running = std::process::Command::new("sleep")
-            .arg("60")
-            .env(name, value)
-            .spawn()
-            .unwrap();
-        // Linux shows a new process's environment only a moment after it started
-        let environ = format!("/proc/{}/environ", running.id());
-        let started = std::time::Instant::now();
-        while std::fs::read(&environ).unwrap().is_empty() {
-            assert!(started.elapsed().as_secs() < 10, "{environ} stays empty");
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+        let game = running(name, &value);
         let answer = rig.enable("game.exe", "opengl32", false, "");
-        running.kill().unwrap();
-        running.wait().unwrap();
+        drop(game);
         refused(&answer, "close the game first");
         assert_eq!(now(), before, "{name}");
     }

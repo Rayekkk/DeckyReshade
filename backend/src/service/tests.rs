@@ -3,7 +3,7 @@
 use super::*;
 
 #[cfg(unix)] // game paths are Linux ones
-mod calls;
+pub mod calls;
 #[cfg(unix)]
 pub mod trial;
 

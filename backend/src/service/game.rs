@@ -317,7 +317,7 @@ impl Reshade {
         let target = install::dirname(&install::join(&wanted.game.install_dir, &wanted.exe));
         let replaced = before.as_ref().is_some_and(|e| {
             let aside = e.backups.get(&format!("{}.dll", wanted.api));
-            e.target_dir == target && aside.is_some_and(|sha256| !sha256.is_empty())
+            e.target_dir == target && aside.is_some()
         });
         let build = self.build();
         let sources = build.sources(&wanted.api, wanted.bits, &wanted.choices)?;
@@ -452,3 +452,6 @@ fn missed_warning(name: &str, use_launch_options: bool) -> String {
          DeckyReshade, {how}."
     )
 }
+
+#[cfg(all(test, unix))]
+mod tests;
