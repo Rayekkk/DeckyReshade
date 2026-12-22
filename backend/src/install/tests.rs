@@ -460,8 +460,12 @@ fn a_damaged_list_never_costs_the_user_a_file() {
                         ini.contains(&"[Core]\r\na=1\r\n".to_owned()),
                         "{at}: {ini:?}"
                     );
+                    assert_eq!(
+                        !manifest.unread.is_empty(),
+                        !copy && whole(field) && bad != "?",
+                        "{at}"
+                    );
                     if !manifest.unread.is_empty() {
-                        assert!(!copy && whole(field), "{at}");
                         assert!(off[0].is_err(), "{at}");
                         // with the folder known the other game is not changed either
                         if field != "target_dir" || bad == "?" {

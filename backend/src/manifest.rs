@@ -213,14 +213,11 @@ impl Entry {
                 .collect(),
             wine: saved.get("wine").and_then(wine),
             backups: match saved.get("backups") {
-                None | Some(Value::Null) => Files::new(),
+                None => Files::new(),
                 Some(map) => files(map)?,
             },
             replacing: saved.get("replacing").and_then(files).unwrap_or_default(),
-            engine_ini: saved
-                .get("engine_ini")
-                .filter(|ini| !ini.is_null())
-                .map(engine_ini),
+            engine_ini: saved.get("engine_ini").map(engine_ini),
             enabled_at: match saved.get("enabled_at") {
                 None | Some(Value::Null) => None,
                 Some(Value::String(at)) => Some(at.clone()).filter(|at| !at.is_empty()),
