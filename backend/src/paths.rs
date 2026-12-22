@@ -2,21 +2,19 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! Game folders as text. The list of games set up is JSON, so a folder is kept there as a string; one whose name is not
-//! UTF-8 (a game unpacked from an archive with old file names) keeps its bytes as private characters: byte 0x80..0xFF
-//! is U+F780..U+F7FF. A name that really has such a character has its bytes written the same way, so every path comes
-//! back as it was. A UTF-8 path is its own text, as in the lists 1.x wrote.
+//! Game folders as text. The list of games set up is JSON, so a folder is kept there as a string. A UTF-8 path is its own
+//! text, whatever characters it has, as in the lists 1.x wrote. In one that is not UTF-8 (a game unpacked from an archive
+//! with old file names) each byte that cannot be read is two characters: NUL, which no path can have, and U+F700 + the
+//! byte. So every path comes back as it was, and no list needs a look at the disk to be read.
 
 use std::path::{Path, PathBuf};
 
+const MARK: char = '\0';
 const BASE: u32 = 0xF700;
 
-fn hidden(c: char) -> bool {
-    ('\u{F780}'..='\u{F7FF}').contains(&c)
-}
-
-fn byte(b: u8) -> char {
-    char::from_u32(BASE + u32::from(b)).expect("a private character")
+fn hide(byte: u8, text: &mut String) {
+    text.push(MARK);
+    text.push(char::from_u32(BASE + u32::from(byte)).expect("a private character"));
 }
 
 /// The text of bytes that may hold a path.
@@ -24,12 +22,14 @@ pub fn decode(data: &[u8]) -> String {
     let mut text = String::with_capacity(data.len());
     for chunk in data.utf8_chunks() {
         for c in chunk.valid().chars() {
-            match hidden(c) {
-                true => text.extend(c.encode_utf8(&mut [0; 4]).bytes().map(byte)),
-                false => text.push(c),
+            match c {
+                MARK => hide(0, &mut text),
+                c => text.push(c),
             }
         }
-        text.extend(chunk.invalid().iter().copied().map(byte));
+        for byte in chunk.invalid() {
+            hide(*byte, &mut text);
+        }
     }
     text
 }
@@ -42,10 +42,12 @@ pub fn text(path: &Path) -> String {
 /// The bytes a text from `decode` was made of.
 fn bytes(text: &str) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(text.len());
-    for c in text.chars() {
-        match hidden(c) {
-            true => bytes.push((u32::from(c) - BASE) as u8),
-            false => bytes.extend(c.encode_utf8(&mut [0; 4]).bytes()),
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        let hidden = (c == MARK).then(|| chars.next()).flatten();
+        match hidden.and_then(|h| u32::from(h).checked_sub(BASE)) {
+            Some(byte) => bytes.push(byte as u8),
+            None => bytes.extend(c.encode_utf8(&mut [0; 4]).bytes()),
         }
     }
     bytes
@@ -54,7 +56,7 @@ fn bytes(text: &str) -> Vec<u8> {
 /// The path a text from `decode` or `text` stands for.
 pub fn path(text: &str) -> PathBuf {
     #[cfg(unix)]
-    if text.chars().any(hidden) {
+    if text.contains(MARK) {
         use std::os::unix::ffi::OsStringExt;
         return std::ffi::OsString::from_vec(bytes(text)).into();
     }
@@ -81,11 +83,16 @@ mod tests {
             b"/\xff\x80\xc5",
             "/odd \u{F7E9} name".as_bytes(),
             b"/both \xef\x9f\xa9 \xe9",
+            "/nul \0\u{F7E9}\0".as_bytes(),
         ] {
             let original = Path::new(std::ffi::OsStr::from_bytes(bytes));
             assert_eq!(path(&text(original)), original);
         }
-        assert_eq!(text(Path::new("/gry/Zażółć")), "/gry/Zażółć");
+        // the lists 1.x wrote have such a folder as it is
+        for utf8 in ["/gry/Zażółć", "/odd \u{F7E9}\u{F780} name"] {
+            assert_eq!(text(Path::new(utf8)), utf8);
+            assert_eq!(path(utf8), Path::new(utf8));
+        }
         assert_eq!(shown(&decode(b"Caf\xe9")), "Caf\u{FFFD}");
         assert_eq!(shown(&decode("\u{F780}".as_bytes())), "\u{F780}");
     }
@@ -104,7 +111,7 @@ mod tests {
             let kept = text(original);
             prop_assert_eq!(path(&kept), original);
             prop_assert_eq!(shown(&kept), String::from_utf8_lossy(&bytes));
-            if let Ok(utf8) = std::str::from_utf8(&bytes) && !utf8.contains(hidden) {
+            if let Ok(utf8) = std::str::from_utf8(&bytes) && !utf8.contains(MARK) {
                 prop_assert_eq!(kept, utf8);
             }
         }
