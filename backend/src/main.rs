@@ -47,7 +47,7 @@ const CHECK_EVERY: f64 = 24.0 * 3600.0;
 const RENODX_FORMAT: i64 = 4;
 /// the effect that turns SDR into HDR, from ReShade's package list
 const AUTOHDR_PACKAGE: &str = "advancedautohdr-by-pumbo";
-/// Failures whose text is written for the user; anything else is shown by its type only (its text may hold a path).
+/// Failures whose text is written for the user; any other is only in the log (its text may hold a path).
 const EXPECTED: [&str; 4] = ["InstallError", "ReleaseError", "RenoDXError", "ShaderError"];
 const NOT_FOUND: &str = "Game not found; close and reopen this menu to rescan the library.";
 
@@ -67,10 +67,7 @@ fn object(value: Value) -> Map<String, Value> {
 fn message(e: &Error) -> String {
     match EXPECTED.contains(&e.name()) {
         true => e.message().to_owned(),
-        false => format!(
-            "Unexpected error ({}). Details are in the Decky log.",
-            e.name()
-        ),
+        false => dk::rpc::UNEXPECTED.to_owned(),
     }
 }
 

@@ -70,4 +70,5 @@ Known differences from 1.1.0, not in the cases:
 - ReShade's package list: corner cases of Python's `configparser` with Unicode white space and of `urlsplit` with
   broken IPv6 hosts.
 - Downloads check TLS against Mozilla's root certificates instead of the system's.
-- An unexpected error is named `PanicException` (a bug in the Rust code) instead of Python's own exception class.
+- An unexpected error is answered as `Unexpected error. Details are in the Decky log.`; 1.1.0 named Python's exception
+  class there.
