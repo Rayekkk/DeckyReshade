@@ -308,6 +308,53 @@ def damaged_case():
     ], ignore=[r"\.corrupt-[\w.-]+"])
 
 
+def byhand_case():
+    """Files edited by hand, still whole: another order and layout, keys no version writes, an App ID with a zero,
+    a switch as 1, a whole number as 1.0. Each kind of change is made once; whatever it does not touch stays."""
+    base = BUILD / "byhand"
+    home = base / "home"
+    library(home)
+    data(home)
+    settings = home / "homebrew/settings" / NAME
+    common, there = home / STEAM / "steamapps/common", HOME / STEAM / "steamapps/common"
+    ours, compiler = make_pe(64, [], b"6.8.0-addon"), cached("d3dcompiler_47.64.dll")
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+    write(common / "Alpha/d3d11.dll", ours, 0o644)
+    write(common / "Alpha/d3dcompiler_47.dll", compiler, 0o644)
+    write(common / "Gamma/opengl32.dll", ours, 0o644)
+    (common / "Gamma/d3dcompiler_47.dll").rename(common / "Gamma/d3dcompiler_47.dll.deckyreshade-backup")
+    write(common / "HadesU/d3d11.dll", ours, 0o644)
+    user_reg(home / STEAM / "steamapps/compatdata/300",
+             "\n[Software\\\\Wine\\\\AppDefaults\\\\gamma.exe\\\\DllOverrides] 1700000001\n"
+             "\"opengl32\"=\"native,builtin\"\n")
+    manifest = {
+        "0100": {"note": "mine", "missed": 1.0, "api": "d3d11", "bits": 64, "exe": "alpha.exe", "autohdr": 0,
+                 "files": {"notes.txt": "0" * 64, "d3d11.dll": sha(ours), "d3dcompiler_47.dll": sha(compiler)},
+                 "target_dir": str(there / "Alpha"), "name": "Alpha, renamed", "enabled_at": "2026-12-01T10:00:00Z",
+                 "backups": {}, "later": {"a": [1, None]}},
+        "300": {"name": "Gamma GL", "target_dir": str(there / "Gamma"), "exe": "gamma.exe", "api": "opengl32", "bits": 64,
+                "files": {"opengl32.dll": sha(ours)}, "wine": {
+                    "prefix": str(HOME / STEAM / "steamapps/compatdata/300"), "exe": "gamma.exe", "dll": "opengl32"},
+                "backups": {"d3dcompiler_47.dll": sha(b"the game's compiler")}, "enabled_at": "2026-12-01T10:00:00Z"},
+        "700": {"enabled_at": "2026-12-01T10:00:00Z", "name": "Hades Unity", "target_dir": str(there / "HadesU"),
+                "exe": "HadesU.exe", "api": "d3d11", "bits": 64, "files": {"d3d11.dll": sha(ours)}, "later": 1},
+    }
+    write(settings / "manifest.json", json.dumps(manifest), 0o600)
+    write(settings / "settings.json",
+          '{"later": [1], "use_launch_options": false,\n\n "version": "6.8.0", "addon": true}', 0o600)
+    case("byhand", "byhand", [
+        call("scan_games"), call("get_state"), call("get_game", 100), call("get_game", 300), call("get_game", 700),
+        call("session_started", 100), call("session_ended", 100),
+        call("disable_game", 300),
+        call("enable_game", 700, "HadesU.exe", "d3d11", True, ""),
+        call("set_setting", "use_launch_options", True),
+        call("get_state"),
+    ], ignore=[WINE_TIME, r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"], ignore_keys=["enabled_at", "plugin"])
+
+
 def recovered_case():
     """The record of games set up comes back from its last good copy; settings saved by an older version."""
     base = BUILD / "recovered"
@@ -386,7 +433,7 @@ def network_case():
 def main():
     shutil.rmtree(BUILD, ignore_errors=True)
     BUILD.mkdir()
-    for make in (main_case, damaged_case, recovered_case, network_case):
+    for make in (main_case, damaged_case, byhand_case, recovered_case, network_case):
         make()
     print(f"cases in {BUILD} for the sandbox {SANDBOX}")
 

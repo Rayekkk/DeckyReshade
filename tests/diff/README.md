@@ -29,8 +29,12 @@ compilers and AutoHDR add-on (checked by their SHA-256) and the RenoDX wiki's li
 - `enabled`: the same games turned on and left so: the files in the game folders and prefixes are compared. The
   record of games set up holds the time each was turned on, so there files are compared by their text with that
   time left out.
-- `damaged`: a damaged record of games set up without a good copy (every change refused), damaged settings, a
+- `damaged`: a file that is no list of games set up, without a good copy (every change refused), damaged settings, a
   damaged shader index, a RenoDX list with a link from an unknown host, no ReShade yet.
+- `byhand`: files edited by hand and still whole (another order, keys no version writes, `0100` as an App ID, `1.0`,
+  a switch as `0`), each kind of change made once: what a change does not touch stays as it was. Two differences are
+  intended: a key the plugin does not know stays in `settings.json`, which 1.1.0 dropped, and a count of missed sessions
+  typed in as `1.0` goes on as `2` instead of `2.0`.
 - `recovered`: the record comes back from its last good copy; a DLL the user swapped in since stays when the game is
   turned off; a game that is gone.
 - `network`: real downloads from the same sources as 1.1.0 (needs the network; each side downloads everything):
@@ -49,8 +53,27 @@ In `main` and `enabled` one difference is intended: the game's own `ReShade.ini`
 
 Known differences from 1.1.0, not in the cases:
 
-- An executable whose path is not UTF-8 is not offered (JSON cannot carry its name); 1.1.0 offered it with
-  `\udcXX` escapes and then failed to save the game when it was turned on.
+- A call with arguments of a wrong type or a wrong number of them (`main` has some; the panel sends none) gets
+  `Unexpected error. Details are in the Decky log.` and changes nothing. 1.1.0 named Python's exception class there,
+  refused some wrong types in words of its own and took others (`100.0` or `true` as an App ID).
+- A damaged list of games set up comes back from its last good copy, as in 1.1.0. Without one it is read field by field,
+  where 1.1.0 refused every change of every game: a value of a wrong kind costs that field only, and an entry whose
+  folder, files or files set aside cannot be read is left in the file as it is. That game, and any other in the same
+  folder, is refused every change with a message of its own; all other games work. The panel shows a message after the
+  start and the log names each such entry. Two entries of one App ID (`070` next to `70`) both stay in the file and that
+  game is refused too. While something in the list cannot be read, **Remove downloaded files** is refused and the last
+  good copy is not written. A file without a single App ID whose value is an object is no list and still blocks every
+  change.
+- A game whose entry does not say whether it had an `Engine.ini` (`existed` missing) can be turned off: both files stay
+  and are named among those kept. 1.1.0 failed with KeyError.
+- A change that fails, on a full disk for example, leaves the panel with the list as it is on the disk; 1.1.0 showed
+  what it had meant to save until the next start.
+- An executable or a game folder whose path is not UTF-8: 1.1.0 offered it with `\udcXX` escapes and then failed to save
+  the game when it was turned on; the Rust backend turns it on and keeps those bytes in the list as private-use
+  characters (`backend/src/paths.rs`).
+- After a file that could not be removed while a game changed its API, `theirs` can stand before `backups` in the
+  game's entry instead of after it.
+- Keys the plugin does not know stay in `settings.json` too; 1.1.0 kept them only in its other files.
 - A `"` or `\` in a Steam game's name, folder or library path is read as Steam escapes it (`\"`, `\\`); 1.1.0 left such
   a game out or showed a damaged name.
 - A game's `ReShade.ini` with search paths above every section and no `[GENERAL]` gets ours added to them at once; 1.1.0
@@ -65,7 +88,8 @@ Known differences from 1.1.0, not in the cases:
 - A `shortcuts.vdf` nested more than 900 levels deep is skipped (1.1.0 failed the library scan with RecursionError);
   a shortcut entry that is not a map is skipped (1.1.0 failed the scan).
 - The RenoDX wiki: a section of engine mods starting with `[` is read (1.1.0 failed the list with IndexError);
-  a damaged `renodx.json` with fields of the wrong type is read as far as it can be.
+  a mod in `renodx.json` that cannot be read is left out, and the others stay. In `damaged`, `get_game` gives the
+  fields that a mod typed into that file lacks as empty texts; 1.1.0 left them out.
 - GitHub's answer with `assets` that is not a list gives "not found" instead of an unexpected error.
 - ReShade's package list: corner cases of Python's `configparser` with Unicode white space and of `urlsplit` with
   broken IPv6 hosts.
