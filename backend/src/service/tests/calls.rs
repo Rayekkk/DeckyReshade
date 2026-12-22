@@ -667,46 +667,6 @@ fn with_a_damaged_list_of_games_nothing_is_changed() {
     assert_eq!(rig.files(), before);
 }
 
-/// The files of one of two games cannot be read from a list without a good copy: that game answers why nothing is done
-/// with it and keeps its files and its record, the other one works, and the panel is told at the start.
-#[test]
-fn a_damaged_record_stops_only_its_own_game() {
-    let rig = Rig::new("damaged-record");
-    let other = rig.steam.app(&rig.steam.root, 20, "Other", "Other");
-    rig.steam
-        .file(&other.join("other.exe"), &pe(64, &["d3d11.dll"]));
-    rig.call("scan_games", json!([]));
-    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
-    let on = json!([20, "other.exe", "dxgi", false, ""]);
-    assert_eq!(rig.call("enable_game", on.clone())["ok"], true);
-    let list = rig.reshade.paths.settings_dir.join("manifest.json");
-    let saved = || -> Value { serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap() };
-    let mut games = saved();
-    games["20"]["files"]["dxgi.dll"] = Value::Null;
-    let damaged = games["20"].clone();
-    std::fs::write(&list, games.to_string()).unwrap();
-    std::fs::remove_file(list.with_file_name("manifest.json.last-good")).unwrap();
-    *rig.reshade.manifest.borrow_mut() = Manifest::open(list.clone());
-    rig.reshade.save_release().unwrap();
-    rig.run(async {
-        rig.reshade.start_safely().await;
-        Ok(Value::Null)
-    });
-    let state = rig.reshade.state();
-    let told = state["job"]["error"].as_str().unwrap();
-    assert!(told.starts_with("Part of the list of games set up is damaged"));
-    let before = std::fs::read(other.join("dxgi.dll")).unwrap();
-    let why = "this game's folder is damaged";
-    refused(&rig.call("enable_game", on), why);
-    refused(&rig.call("disable_game", json!([20])), why);
-    refused(&rig.call("remove_data", json!([])), "a game may still use");
-    assert_eq!(rig.disable()["ok"], true);
-    assert!(!rig.game.join("dxgi.dll").exists());
-    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
-    assert_eq!(std::fs::read(other.join("dxgi.dll")).unwrap(), before);
-    assert_eq!(saved()["20"], damaged);
-}
-
 #[test]
 fn logs_come_only_from_the_game_and_a_report_names_no_account() {
     let rig = Rig::new("logs");

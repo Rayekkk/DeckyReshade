@@ -178,8 +178,6 @@ impl Reshade {
         if !problem.is_empty() {
             return refuse(&problem);
         }
-        let folder = install::dirname(&install::join(&game.install_dir, &exe));
-        self.manifest.borrow().may_change(appid, &folder)?;
         if self.installed().is_none() {
             return refuse("Set up ReShade first.");
         }

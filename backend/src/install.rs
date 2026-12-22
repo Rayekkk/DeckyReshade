@@ -815,7 +815,6 @@ fn wrap(what: &str, e: Error) -> Error {
 /// being set aside is turned off, which puts it back.
 pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
     let appid = setup.game.appid;
-    manifest.may_change(appid, &setup.target())?;
     let on = |m: &Manifest| {
         let entry = m.entries.get(&appid);
         entry.is_some_and(|e| e.enabled_at.is_some())
@@ -847,7 +846,6 @@ pub fn set_up_again(manifest: &mut Manifest, setup: &Setup, build: &Path) -> Res
     let appid = setup.game.appid;
     let (api, bits, replace) = (setup.api, setup.bits, setup.replace);
     let target = setup.target();
-    manifest.may_change(appid, &target)?;
     check_dll(manifest, appid, &target, api, bits, build, replace)?;
     turn_off(manifest, appid, Some(setup))?;
     enable(manifest, setup)
@@ -1118,11 +1116,8 @@ fn undo_engine_ini(entry: &mut Entry, kept: &mut Vec<String>) -> Result<(), Erro
     let Some(ini) = entry.engine_ini.clone() else {
         return Ok(());
     };
-    let Some(existed) = ini
-        .existed
-        .filter(|_| !ini.path.is_empty() && !ini.sha256.is_empty())
-    else {
-        // a damaged record: whose file it is cannot be told, so it and the original beside it stay
+    let Some(existed) = ini.existed else {
+        // whose file it is cannot be told, so it and the original beside it stay
         kept.push(ENGINE_INI.into());
         entry.engine_ini = None;
         return Ok(());
@@ -1183,10 +1178,8 @@ pub fn refresh(
     let games: Vec<u64> = manifest.entries.keys().copied().collect();
     for appid in games {
         let entry = manifest.entries[&appid].clone();
-        let result = manifest
-            .may_change(appid, &entry.target_dir)
-            .and_then(|()| sources_for(&entry))
-            .and_then(|sources| refresh_game(manifest, appid, &sources));
+        let result =
+            sources_for(&entry).and_then(|sources| refresh_game(manifest, appid, &sources));
         match result {
             Ok((changed, left)) => {
                 done.updated += usize::from(changed);
@@ -1302,9 +1295,7 @@ fn turn_off(
     appid: u64,
     again: Option<&Setup>,
 ) -> Result<Vec<String>, Error> {
-    let entry = manifest.entries.get(&appid).cloned();
-    manifest.may_change(appid, entry.as_ref().map_or("", |e| &e.target_dir))?;
-    let Some(mut entry) = entry else {
+    let Some(mut entry) = manifest.entries.get(&appid).cloned() else {
         return Ok(vec![]);
     };
     if !path(&entry.target_dir).is_dir() {

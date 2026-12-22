@@ -394,87 +394,56 @@ fn two_entries_for_one_folder_share_its_files_until_the_last_is_off() {
     }
 }
 
-/// Two games over one folder that holds a DLL of the user's with the very bytes of ours. Whatever is damaged in the
-/// record of one of them, turning both off never deletes it, nor what was set aside: the list comes back from its
-/// last-good copy, and without one the damaged entry stays and nothing in its folder is changed.
+/// Two games over one folder that holds a DLL of the user's with the very bytes of ours, and a list damaged in one of
+/// them: with a good copy both are turned off as ever, without one nothing in the folder is touched.
 #[test]
 fn a_damaged_list_never_costs_the_user_a_file() {
-    let whole = |field: &str| ["files", "target_dir", "backups"].contains(&field);
-    for (first, last) in [(70, 71), (71, 70)] {
-        for field in [
-            "name",
-            "target_dir",
-            "files",
-            "exe",
-            "api",
-            "bits",
-            "theirs",
-            "backups",
-            "engine_ini",
-            "enabled_at",
-        ] {
-            for bad in [
-                json!(null),
-                json!([1]),
-                json!(5),
-                json!("?"),
-                json!({"dxgi.dll": 5}),
-            ] {
-                if bad == "?" && field != "target_dir" {
-                    continue; // a text there is read as it is
+    for (field, bad) in [
+        ("files", json!(null)),
+        ("files", json!({"dxgi.dll": 5})),
+        ("target_dir", json!(5)),
+        ("backups", json!([])),
+        ("bits", json!("64")),
+    ] {
+        for (damaged, copy) in [(70, true), (71, true), (70, false), (71, false)] {
+            let at = format!("{field}: {bad} in {damaged}, copy {copy}");
+            let dir = Dir::new();
+            dir.write("game/dxgi.dll", "ReShade v1");
+            let mut manifest = dir.manifest();
+            dir.enable(&mut manifest).unwrap();
+            let shortcut = dir.game(71, "game");
+            dir.enable_as(&mut manifest, &shortcut, |s| s.engine_ini = None)
+                .unwrap();
+            let own = "dxgi.dll".to_owned();
+            let theirs = |e: &Entry| e.theirs.contains(&own) && !e.files.contains_key(&own);
+            assert!(manifest.entries.values().all(theirs));
+            let list = dir.at("settings/manifest.json");
+            let mut games: Value = serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+            games[damaged.to_string()][field] = bad.clone();
+            std::fs::write(&list, games.to_string()).unwrap();
+            if !copy {
+                std::fs::remove_file(dir.at("settings/manifest.json.last-good")).unwrap();
+            }
+            let on = dir.files("game");
+            let mut manifest = dir.manifest();
+            assert_eq!(manifest.problem.is_empty(), copy, "{at}");
+            finish(&mut manifest);
+            for appid in [70, 71] {
+                let _ = disable(&mut manifest, appid);
+            }
+            assert_eq!(dir.read("game/dxgi.dll"), "ReShade v1", "{at}");
+            match copy {
+                true => {
+                    let left = [COMPILER, "dxgi.dll", "game.exe"];
+                    assert_eq!(dir.files("game"), left, "{at}");
+                    let compiler = dir.read("game/d3dcompiler_47.dll");
+                    assert_eq!(compiler, "the game's own, too old", "{at}");
+                    assert_eq!(dir.read("cfg/Engine.ini"), "[Core]\r\na=1\r\n", "{at}");
                 }
-                for copy in [true, false] {
-                    let at = format!("{field}: {bad} in {first}, copy {copy}");
-                    let dir = Dir::new();
-                    dir.write("game/dxgi.dll", "ReShade v1");
-                    let mut manifest = dir.manifest();
-                    dir.enable(&mut manifest).unwrap();
-                    let shortcut = dir.game(71, "game");
-                    dir.enable_as(&mut manifest, &shortcut, |s| s.engine_ini = None)
-                        .unwrap();
-                    let own = "dxgi.dll".to_owned();
-                    let theirs = |e: &Entry| e.theirs.contains(&own) && !e.files.contains_key(&own);
-                    assert!(manifest.entries.values().all(theirs));
-                    let list = dir.at("settings/manifest.json");
-                    let mut games: Value =
-                        serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
-                    games[first.to_string()][field] = bad.clone();
-                    std::fs::write(&list, games.to_string()).unwrap();
-                    if !copy {
-                        std::fs::remove_file(dir.at("settings/manifest.json.last-good")).unwrap();
-                    }
-                    let mut manifest = dir.manifest();
-                    assert_eq!(manifest.problem, "", "{at}");
-                    let files = dir.files("game");
-                    let off = [first, last].map(|appid| disable(&mut manifest, appid));
-                    let own = dir.read("game/dxgi.dll");
-                    assert_eq!(own, "ReShade v1", "{at}");
-                    let compiler = [COMPILER, COMPILER_BACKUP].map(|name| {
-                        std::fs::read_to_string(dir.at("game").join(name)).unwrap_or_default()
-                    });
-                    let original = "the game's own, too old".to_owned();
-                    assert!(compiler.contains(&original), "{at}: {compiler:?}");
-                    let ini = ["cfg/Engine.ini", ENGINE_BACKUP]
-                        .map(|name| std::fs::read_to_string(dir.at(name)).unwrap_or_default());
-                    assert!(
-                        ini.contains(&"[Core]\r\na=1\r\n".to_owned()),
-                        "{at}: {ini:?}"
-                    );
-                    assert_eq!(
-                        !manifest.unread.is_empty(),
-                        !copy && whole(field) && bad != "?",
-                        "{at}"
-                    );
-                    if !manifest.unread.is_empty() {
-                        assert!(off[0].is_err(), "{at}");
-                        // with the folder known the other game is not changed either
-                        if field != "target_dir" || bad == "?" {
-                            assert_eq!(off[1].is_err(), field != "target_dir", "{at}");
-                        }
-                        if off[1].is_err() {
-                            assert_eq!(dir.files("game"), files, "{at}");
-                        }
-                    }
+                false => {
+                    assert_eq!(dir.files("game"), on, "{at}");
+                    let now = std::fs::read_to_string(&list).unwrap();
+                    assert_eq!(now, games.to_string(), "{at}");
                 }
             }
         }

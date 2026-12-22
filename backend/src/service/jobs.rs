@@ -289,11 +289,6 @@ impl Reshade {
                 // which games still use the files is unknown: their ReShade.ini point at them
                 return Err(Error::refusal(manifest.problem.clone()));
             }
-            if !manifest.unread.is_empty() {
-                return Err(Error::refusal(
-                    "Part of the list of games set up is damaged; a game may still use these files.",
-                ));
-            }
             if !manifest.entries.is_empty() {
                 return Err(Error::refusal(
                     "Turn ReShade off in all games first; they still use these files.",

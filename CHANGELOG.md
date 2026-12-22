@@ -16,10 +16,7 @@ All notable changes to DeckyReshade, newest first.
 ### 🐛 Fixed
 
 - **Plugin:** after an internal error a download no longer shows as running until Decky is restarted, and the list of
-  games set up shows what was really done, also after a change that failed on a full disk.
-- **Games:** when the plugin's list of games set up is damaged and has no good copy, one bad value no longer blocks
-  every game. Only a game whose folder or files can no longer be read from the list refuses changes and says why; its
-  files stay where they are.
+  games set up shows what was really done.
 - **Settings:** values the installed version does not know are kept in the settings file when a setting is changed.
 
 ## [2.0.0] - 2026-12-15

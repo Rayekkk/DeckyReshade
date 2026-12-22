@@ -394,12 +394,13 @@ fn left(rig: &Rig) -> Vec<String> {
     left
 }
 
-/// Whatever went wrong: nothing is busy, memory says what the disk says, and the user's files are all somewhere.
+/// Whatever went wrong: nothing is busy, memory says what the disk says (or more, when a save failed), and the user's
+/// files are all somewhere.
 fn check_after(rig: &Rig, at: &str) {
     assert_eq!(rig.reshade.job.borrow().task, "", "{at}: still busy");
     let list = Manifest::open(rig.reshade.paths.settings_dir.join("manifest.json"));
-    let same = at.starts_with("session_ended") // a missed session counts also when it cannot be saved
-        || rig.reshade.manifest.borrow().entries == list.entries;
+    let known = rig.reshade.manifest.borrow();
+    let same = known.unsaved || known.entries == list.entries;
     assert!(same, "{at}: the list in memory is not the one on the disk");
     let settings = Settings::load(&rig.reshade.settings_path());
     assert_eq!(*rig.reshade.settings.borrow(), settings, "{at}");
@@ -464,6 +465,9 @@ fn on_the_stand(change: &Change, trouble: Trouble, untroubled: &[String]) -> boo
     let again = rig.call(change.name, change.args.clone());
     assert_eq!(again["ok"], !change.offline, "{at}, again: {again}");
     check_after(&rig, &at);
+    if rig.reshade.manifest.borrow().unsaved {
+        rig.reshade.manifest.borrow_mut().save().unwrap(); // as the next change of any game does
+    }
     // on a full disk the game is off with the other ReShade back, which another API leaves where it is
     if !(trouble == Trouble::DiskFull && another && change.args[2] == "d3d11") {
         assert_same(&left(&rig), untroubled, &format!("{at}, again"));
@@ -547,8 +551,8 @@ fn a_panic_anywhere_in_the_work_on_files_leaves_a_state_to_go_on_from() {
     assert!(hits > 100, "{hits}");
 }
 
-/// Turning a game on was cut off, and the start that finishes it panics halfway: the calls get their answers, on the
-/// list as the disk has it, and the next start ends the work.
+/// Turning a game on was cut off, and the start that finishes it panics halfway: the calls get their answers, and the
+/// next start ends the work.
 #[test]
 fn a_panic_while_the_plugin_starts_does_not_leave_the_panel_waiting() {
     let change = &changes()[0];
@@ -575,8 +579,11 @@ fn a_panic_while_the_plugin_starts_does_not_leave_the_panel_waiting() {
     SAVES.set(None);
     check_after(&rig, "start");
     let state = rig.call("get_state", json!([]))["state"].clone();
-    assert_eq!(state["enabled"][0]["appid"], 10, "still in the list");
+    assert_eq!(state["enabled"], json!([]), "its files are gone");
     assert_eq!(state["settings"], settings);
+    let list = Manifest::open(rig.reshade.paths.settings_dir.join("manifest.json"));
+    assert!(list.entries.contains_key(&10), "the disk does not know yet");
+    *rig.reshade.manifest.borrow_mut() = list;
     start();
     check_after(&rig, "next start");
     assert!(rig.reshade.manifest.borrow().entries.is_empty());

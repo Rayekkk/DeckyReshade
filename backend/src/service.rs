@@ -13,6 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use dk::net::Cancel;
 use dk::rpc::{fail, ok};
@@ -257,11 +258,6 @@ impl Reshade {
         if !manifest.problem.is_empty() {
             error!("manifest.json: {}", manifest.problem);
             self.job.borrow_mut().error = manifest.problem.clone();
-        } else if !manifest.unread.is_empty() {
-            self.job.borrow_mut().error =
-                "Part of the list of games set up is damaged; the games in it cannot be changed. The \
-                 Decky log has the details."
-                    .into();
         }
         let release = self.release.borrow();
         info!(
@@ -564,29 +560,34 @@ impl Reshade {
     }
 
     /// Copying game files and hashing them, off the thread that answers the panel.
-    /// The caller holds `lock`; the others read the list as it was until this ends. After a failure or a panic the list
-    /// is read from the disk again: only there is what was really done.
+    /// The caller holds `lock`; the others read the list as it was until this ends. It is then what `work` left, also
+    /// after a failure; after a panic it is read from the disk again, unless it is newer than that.
     async fn change<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Manifest) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
-        let mut manifest = self.manifest.borrow().clone();
         #[cfg(all(test, unix))]
         let work = tests::trial::on_trial(work);
-        let done = dk::blocking(move || work(&mut manifest).map(|done| (manifest, done))).await;
-        match done {
-            Ok((manifest, done)) => {
-                *self.manifest.borrow_mut() = manifest;
-                Ok(done)
-            }
-            Err(e) => {
-                self.read_list_again();
-                Err(e)
-            }
+        let shared = Arc::new(Mutex::new(self.manifest.borrow().clone()));
+        let list = shared.clone();
+        let done = dk::blocking(move || {
+            let mut list = list.lock().unwrap_or_else(PoisonError::into_inner);
+            work(&mut list)
+        })
+        .await;
+        let list = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        *self.manifest.borrow_mut() = list.clone();
+        if shared.is_poisoned() {
+            self.read_list_again();
         }
+        done
     }
 
+    /// After a panic.
     fn read_list_again(&self) {
+        if self.manifest.borrow().unsaved {
+            return;
+        }
         let list = self.manifest.borrow().read_again();
         if list.problem.is_empty() {
             *self.manifest.borrow_mut() = list;

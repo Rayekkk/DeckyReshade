@@ -9,7 +9,8 @@ use proptest::prelude::*;
 use proptest::sample::{Index, select};
 use std::path::Path;
 
-const FIELDS: [&str; 16] = [
+/// Fields that say what was put where: a list with a wrong one is damaged. The other fields then have their defaults.
+const RELIED_ON: [&str; 9] = [
     "name",
     "target_dir",
     "files",
@@ -18,8 +19,10 @@ const FIELDS: [&str; 16] = [
     "bits",
     "wine",
     "backups",
-    "replacing",
     "engine_ini",
+];
+const OTHERS: [&str; 7] = [
+    "replacing",
     "enabled_at",
     "autohdr",
     "renodx",
@@ -39,11 +42,6 @@ fn whole_entry() -> Value {
         "enabled_at": "2026-10-27T10:00:00", "autohdr": true, "renodx": "Mod", "renodx_file": "m.addon64",
         "missed": 1, "autohdr_warned": true
     })
-}
-
-/// Whether the damaged entry is still under the game's own key.
-fn id_is_70(field: Option<&str>, id: &str) -> bool {
-    field.is_some() || id.is_empty()
 }
 
 fn on_disk(path: &Path) -> Value {
@@ -102,43 +100,50 @@ proptest! {
         prop_assert_eq!(&on_disk(&path).to_string(), &text);
     }
 
-    /// Without a last-good copy. Whatever stands in the place of a field: the rest of the game and the other games are
-    /// read, and the file gets back every value that could not be.
+    /// The only record of what is in the game folders: a list with one wrong entry is left as it is.
     #[test]
-    fn a_list_of_games_with_one_bad_entry_keeps_it_and_the_others(
+    fn a_list_of_games_with_one_bad_entry_is_left_as_it_is(
         mut games in games_set_up(),
         bad in any_json(),
-        field in option::of(select(FIELDS.to_vec())),
+        field in option::of(select(RELIED_ON.to_vec())),
         id in "[a-z-]?",
     ) {
         let mut entry = whole_entry();
-        let lost = match field {
-            // no field but `theirs` takes a list
+        match field {
             Some(field) => {
                 entry[field] = json!([bad]);
                 games["70"] = entry;
-                ["target_dir", "files", "backups"].contains(&field)
             }
-            None => {
-                match id.is_empty() {
-                    true => games["70"] = json!([bad]),
-                    false => games[format!("{id}70")] = entry,
-                }
-                true
-            }
-        };
+            None if id.is_empty() => games["70"] = json!([bad]),
+            None => games[format!("{id}70")] = entry,
+        }
         let dir = Scratch::new("bad-manifest");
         let path = dir.file("manifest.json", games.to_string());
         let mut manifest = Manifest::open(path.clone());
-        prop_assert_eq!(manifest.problem.as_str(), "");
-        let count = games.as_object().unwrap().len() - usize::from(lost);
-        prop_assert_eq!((manifest.entries.len(), manifest.unread.len()), (count, usize::from(lost)));
-        prop_assert_eq!(manifest.may_change(70, "/other").is_err(), lost && id_is_70(field, &id));
+        prop_assert!(!manifest.problem.is_empty() && manifest.entries.is_empty());
+        prop_assert!(manifest.save().is_err());
+        prop_assert_eq!(on_disk(&path), games);
+    }
+
+    /// A field that nothing relies on: the game is there without it, and the file keeps what it says.
+    #[test]
+    fn a_side_field_of_a_wrong_kind_costs_only_itself(
+        bad in any_json(),
+        field in select(OTHERS.to_vec()),
+    ) {
+        let mut entry = whole_entry();
+        entry[field] = json!([bad]);
+        let dir = Scratch::new("side-field");
+        let games = json!({"70": entry, "71": whole_entry()});
+        let path = dir.file("manifest.json", games.to_string());
+        let mut manifest = Manifest::open(path.clone());
+        prop_assert_eq!((manifest.problem.as_str(), manifest.entries.len()), ("", 2));
+        prop_assert_ne!(&manifest.entries[&70], &manifest.entries[&71]);
         manifest.save().unwrap();
         prop_assert_eq!(on_disk(&path), games);
     }
 
-    /// The only record of what is in the game folders: nothing is saved over one that cannot be read.
+    /// Nothing is saved over a list that cannot be read.
     #[test]
     fn a_list_of_games_that_is_cut_off_is_left_as_it_is(
         games in games_set_up(),
@@ -167,152 +172,114 @@ fn last_good(path: &Path) -> std::path::PathBuf {
     path.with_file_name(format!("{name}.last-good"))
 }
 
-/// One wrong value anywhere, side fields too, brings the last-good copy back; the copy itself never gets the damage.
+fn with(key: &str, field: &str, value: Value) -> Value {
+    let mut games = json!({"70": whole_entry(), "71": whole_entry()});
+    match field {
+        "" => games[key] = value,
+        field => games[key][field] = value,
+    }
+    games
+}
+
+fn damaged_lists() -> Vec<Value> {
+    let mut lists = vec![
+        with("70", "files", json!({"dxgi.dll": 1})),
+        with("70", "files", json!([])),
+        with("70", "backups", json!([])),
+        with("70", "target_dir", json!(5)),
+        with("70", "wine", json!({"prefix": "/p"})),
+        with("70", "wine", json!({})),
+        with("70", "bits", json!("64")),
+        with("70", "bits", json!(64.0)),
+        with("70", "engine_ini", json!({})),
+        with("70", "engine_ini", json!({"path": "/p"})),
+        with("70", "", json!([])),
+        with("70", "", json!({})),
+        with("x", "", whole_entry()),
+        with("", "", whole_entry()),
+        json!([]),
+        json!([whole_entry()]),
+        json!("70"),
+        json!({"addon": true}),
+        json!({"games": {"70": whole_entry()}}),
+    ];
+    lists.extend(RELIED_ON.map(|field| with("70", field, Value::Null)));
+    lists
+}
+
+/// One wrong value anywhere brings the last-good copy back; the copy itself never gets the damage.
 #[test]
 fn a_damaged_list_comes_back_from_its_last_good_copy() {
     let good = json!({"70": whole_entry(), "71": whole_entry()});
-    let damaged = |key: &str, field: &str, value: Value| {
-        let mut games = good.clone();
-        match field {
-            "" => games[key] = value,
-            field => games[key][field] = value,
-        }
-        games
-    };
-    for bad in [
-        damaged("70", "files", json!({"dxgi.dll": 1})),
-        damaged("70", "files", Value::Null),
-        damaged("70", "backups", json!([])),
-        damaged("70", "target_dir", json!(5)),
-        damaged("70", "wine", json!({"prefix": "/p"})),
-        damaged("70", "bits", json!("64")),
-        damaged("70", "engine_ini", json!({})),
-        damaged("70", "", json!([])),
-        damaged("070", "", whole_entry()),
-        damaged("x", "", whole_entry()),
-        json!([]),
-        json!({"addon": true}),
-    ] {
+    for bad in damaged_lists() {
         let dir = Scratch::new("last-good");
         let path = dir.file("manifest.json", good.to_string());
         let whole = Manifest::open(path.clone());
         assert_eq!(whole.entries.len(), 2);
         let copy = std::fs::read(last_good(&path)).unwrap();
         std::fs::write(&path, bad.to_string()).unwrap();
-        let mut back = Manifest::open(path.clone());
+        let back = Manifest::open(path.clone());
         assert_eq!(
             (back.problem.as_str(), &back.entries),
             ("", &whole.entries),
             "{bad}"
         );
-        assert!(
-            back.unread.is_empty() && !back.recovered.is_empty(),
-            "{bad}"
-        );
+        assert!(!back.recovered.is_empty(), "{bad}");
         assert_eq!(on_disk(&path), good, "{bad}");
         assert_eq!(std::fs::read(last_good(&path)).unwrap(), copy, "{bad}");
-        back.save().unwrap();
-        assert_eq!(on_disk(&last_good(&path)), good, "{bad}");
     }
 }
 
-/// Without a good copy the damaged list goes on being used, but is never made the last-good copy.
+/// Without a good copy nothing is taken from the damaged list, and neither file is written.
 #[test]
-fn a_damaged_list_never_becomes_the_last_good_copy() {
-    for copy in [None, Some("{\"70\": damaged")] {
-        let dir = Scratch::new("no-good");
-        let mut games = json!({"70": whole_entry(), "71": whole_entry()});
-        games["70"]["files"] = json!([1]);
-        games["70"]["target_dir"] = json!("/other");
-        games["71"]["wine"] = json!("?");
-        let path = dir.file("manifest.json", games.to_string());
-        if let Some(copy) = copy {
-            dir.file("manifest.json.last-good", copy);
+fn a_damaged_list_without_a_good_copy_stays_as_it_is() {
+    for bad in damaged_lists() {
+        for copy in [None, Some("{\"70\": damaged")] {
+            let dir = Scratch::new("no-good");
+            let path = dir.file("manifest.json", bad.to_string());
+            if let Some(copy) = copy {
+                dir.file("manifest.json.last-good", copy);
+            }
+            let mut manifest = Manifest::open(path.clone());
+            assert!(manifest.problem.contains("is damaged"), "{bad}");
+            assert!(manifest.entries.is_empty(), "{bad}");
+            assert!(manifest.save().is_err(), "{bad}");
+            assert_eq!(on_disk(&path), bad);
+            let there = std::fs::read_to_string(last_good(&path)).ok();
+            assert_eq!(there.as_deref(), copy);
         }
-        let mut manifest = Manifest::open(path.clone());
-        assert_eq!((manifest.problem.as_str(), manifest.entries.len()), ("", 1));
-        assert_eq!(
-            manifest.may_change(70, "").unwrap_err().message(),
-            UNREADABLE
-        );
-        assert!(
-            manifest.may_change(72, "/other").is_err(),
-            "the same folder"
-        );
-        manifest.may_change(71, "/g").unwrap();
-        let mut entry = manifest.entries[&71].clone();
-        entry.missed = Some(5);
-        manifest.record(71, &mut entry).unwrap();
-        games["71"]["missed"] = json!(5);
-        assert_eq!(on_disk(&path), games);
-        let there = std::fs::read_to_string(last_good(&path)).ok();
-        assert_eq!(there.as_deref(), copy);
-        // right again: from here on there is a good copy
-        manifest.unread.clear();
-        entry = manifest.entries.shift_remove(&71).unwrap();
-        entry = Entry::new(&entry.name, &entry.target_dir);
-        (entry.exe, entry.api, entry.bits) = ("a.exe".into(), "dxgi".into(), 64);
-        manifest.record(71, &mut entry).unwrap();
-        assert_eq!(on_disk(&last_good(&path)), on_disk(&path));
     }
 }
 
-/// Two records of one game: which one is right cannot be told, so both stay and nothing is done with the game.
+/// What 1.x takes is taken: empty texts and lists, whole numbers of any size, zeros before an App ID. Of two keys for
+/// one game the last counts.
 #[test]
-fn two_records_of_one_game_do_not_replace_each_other() {
-    let dir = Scratch::new("twice");
-    let mut second = whole_entry();
-    second["name"] = json!("Second");
-    let games = json!({"070": second, "70": whole_entry(), "71": whole_entry()});
-    let path = dir.file("manifest.json", games.to_string());
-    let mut manifest = Manifest::open(path.clone());
-    assert_eq!(manifest.entries.keys().collect::<Vec<_>>(), [&71]);
-    assert!(manifest.may_change(70, "").is_err());
-    manifest.save().unwrap();
-    assert_eq!(on_disk(&path), games);
-    // alone it is the game's, as ever
-    let path = dir.file("one.json", json!({"070": whole_entry()}).to_string());
-    assert!(Manifest::open(path).entries.contains_key(&70));
-}
-
-#[test]
-fn an_object_that_is_no_list_of_games_is_not_an_empty_list() {
-    for other in [
-        json!({"addon": true, "version": "latest"}),
-        json!({"70": true}),
-        json!({"games": {"70": whole_entry()}}),
-        json!([whole_entry()]),
-        json!("70"),
-    ] {
-        let dir = Scratch::new("no-list");
-        let path = dir.file("manifest.json", other.to_string());
-        let mut manifest = Manifest::open(path.clone());
-        assert!(manifest.problem.contains("is damaged"), "{other}");
-        assert!(manifest.save().is_err());
-        assert_eq!(on_disk(&path), other);
+fn a_list_that_is_odd_but_whole_is_read() {
+    let mut odd = whole_entry();
+    for field in ["name", "target_dir", "exe", "api"] {
+        odd[field] = json!("");
     }
-    let dir = Scratch::new("empty-list");
-    let path = dir.file("manifest.json", "{}");
-    assert_eq!(Manifest::open(path).problem, "");
-}
-
-/// Numbers and switches that can be read without loss count, as a hand-written list may have them.
-#[test]
-fn values_that_can_be_read_without_loss_are() {
-    let dir = Scratch::new("by-hand");
-    let mut entry = whole_entry();
-    entry["bits"] = json!(32.0);
-    entry["missed"] = json!(3.0);
-    entry["autohdr"] = json!(1);
-    entry["future"] = json!({"a": [1]});
-    let games = json!({"70": entry});
-    let path = dir.file("manifest.json", games.to_string());
+    odd["files"] = json!({});
+    odd["backups"] = json!({"": ""});
+    odd["bits"] = json!(-5);
+    odd["engine_ini"] = json!({"path": "", "sha256": ""});
+    odd["autohdr"] = json!(1);
+    odd["missed"] = json!(3.0);
+    odd["future"] = json!({"a": [1]});
+    let dir = Scratch::new("odd");
+    let list = json!({"070": whole_entry(), "71": whole_entry(), "70": odd});
+    let path = dir.file("manifest.json", list.to_string());
     let mut manifest = Manifest::open(path.clone());
+    assert_eq!(manifest.problem, "");
+    assert_eq!(manifest.entries.keys().collect::<Vec<_>>(), [&70, &71]);
     let read = &manifest.entries[&70];
-    assert_eq!((read.bits, read.missed), (32, Some(3)));
+    assert_eq!((read.name.as_str(), read.missed), ("", Some(3)));
     assert!(read.choices.autohdr);
     manifest.save().unwrap();
-    assert_eq!(on_disk(&path), games);
+    let saved = json!({"70": odd, "71": whole_entry()});
+    assert_eq!(on_disk(&path).to_string(), saved.to_string());
+    let path = dir.file("empty.json", "{}");
+    assert_eq!(Manifest::open(path).problem, "");
 }
 
 /// The list that 1.0.0 and 1.1.0 made for two games (the same in both): read whole, saved back to the byte, and both

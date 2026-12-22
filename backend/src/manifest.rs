@@ -4,23 +4,15 @@
 
 //! manifest.json, the list of games set up: the only record of what the plugin put into game folders.
 //!
-//! A list with anything wrong in it comes back from its last-good copy, which only ever gets a list that is right in
-//! every entry. Only without such a copy is the damaged one read field by field: a value that cannot be read costs that
-//! field, and is written back as it was. An entry whose folder or lists of files cannot be read is left in the file and
-//! its game cannot be changed, nor any other in the same folder: what the plugin put there, and what was the user's
-//! before, cannot be told. When the file is no list of games at all (or cannot be read) `problem` says why and nothing
-//! is saved over it.
+//! A list with anything wrong in it comes back from its last-good copy. When that is impossible (or the file cannot be
+//! read) `problem` says why, no game is changed and nothing is saved over it: which files are ours depends on the whole
+//! entry, so a damaged one is never read in parts.
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use dk::Error;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
-
-/// The answer to a change of a game whose record cannot be read.
-pub const UNREADABLE: &str = "The record of what was put into this game's folder is damaged, so the game cannot be \
-                              changed. It is kept as it is; the Decky log has the details.";
 
 /// Files by name with their SHA-256.
 pub type Files = IndexMap<String, String>;
@@ -36,7 +28,6 @@ pub struct Wine {
 /// The game's Engine.ini with our values in it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IniRecord {
-    /// "" when the list does not say (the file then stays as it is).
     pub path: String,
     /// Whether the game had one; None when the list does not say.
     pub existed: Option<bool>,
@@ -139,35 +130,57 @@ fn update(saved: &mut Map<String, Value>, was: &Map<String, Value>, now: Map<Str
     }
 }
 
-/// Whether an entry has every field everything here relies on.
-fn is_whole(entry: &Value) -> bool {
-    let texts = |v: &Value, keys: &[&str]| keys.iter().all(|k| v[*k].is_string());
-    let or_none = |key: &str, good: &dyn Fn(&Value) -> bool| entry.get(key).is_none_or(good);
-    texts(entry, &["name", "target_dir", "exe", "api"])
-        && (entry["bits"].is_i64() || entry["bits"].is_u64())
-        && files(&entry["files"]).is_some()
-        && or_none("wine", &|w| texts(w, &["prefix", "exe", "dll"]))
-        && or_none("backups", &|b| files(b).is_some())
-        && or_none("engine_ini", &|i| texts(i, &["path", "sha256"]))
+/// The games of a list, in its order. Every entry must be right; of two keys for one game ("070" and "70") the last
+/// counts.
+fn games(list: &Value) -> Result<IndexMap<u64, Entry>, String> {
+    dk::json::require_object(list)?;
+    let mut games = IndexMap::new();
+    for (key, value) in list.as_object().into_iter().flatten() {
+        let Some((appid, entry)) = app_id(key).zip(Entry::read(value)) else {
+            return Err(format!("entry {key:?} is not a game set up by this plugin"));
+        };
+        games.insert(appid, entry);
+    }
+    Ok(games)
 }
 
-/// What a list must be to be trusted as it is, and to become the last-good copy.
-fn check(list: &Value) -> Result<(), String> {
-    dk::json::require_object(list)?;
-    let mut games = HashSet::new();
-    for (key, entry) in list.as_object().into_iter().flatten() {
-        if !app_id(key).is_some_and(|appid| games.insert(appid)) || !is_whole(entry) {
-            return Err(format!("entry {key:?} is not a game set up by this plugin"));
-        }
+impl Wine {
+    fn read(value: &Value) -> Option<Self> {
+        let text = |key: &str| Some(value.get(key)?.as_str()?.to_owned());
+        Some(Self {
+            prefix: text("prefix")?,
+            exe: text("exe")?,
+            dll: text("dll")?,
+        })
     }
-    Ok(())
+}
+
+impl IniRecord {
+    fn read(value: &Value) -> Option<Self> {
+        let text = |key: &str| Some(value.get(key)?.as_str()?.to_owned());
+        Some(Self {
+            path: text("path")?,
+            existed: switch(value.get("existed")),
+            mode: small(value.get("mode")),
+            sha256: text("sha256")?,
+        })
+    }
 }
 
 impl Entry {
     /// A game about to be set up: recorded as not on until its files are there.
     pub fn new(name: &str, target_dir: &str) -> Self {
-        let saved = json!({"name": name, "target_dir": target_dir, "files": {}});
-        Self::read(0, &saved).expect("has a folder")
+        let saved = Map::from_iter([
+            ("name".to_owned(), json!(name)),
+            ("target_dir".to_owned(), json!(target_dir)),
+            ("files".to_owned(), json!({})),
+        ]);
+        Self {
+            name: name.to_owned(),
+            target_dir: target_dir.to_owned(),
+            saved,
+            ..Self::default()
+        }
     }
 
     /// Records a file about to be written; `replacing` keeps the hash of one replaced until the write is done.
@@ -178,52 +191,38 @@ impl Entry {
         }
     }
 
-    /// None when the folder or the files cannot be read: without them nothing may be done with the game.
-    fn read(appid: u64, value: &Value) -> Option<Self> {
+    /// None when a field that says what was put where is missing or of a wrong kind; another one then has its default.
+    fn read(value: &Value) -> Option<Self> {
         let saved = value.as_object()?;
         let text = |key: &str| saved.get(key).and_then(Value::as_str).map(str::to_owned);
-        let target_dir = text("target_dir").filter(|folder| !folder.is_empty())?;
-        let api = text("api").unwrap_or_default();
-        let wine = |wine: &Value| {
-            Some(Wine {
-                prefix: wine.get("prefix")?.as_str()?.to_owned(),
-                exe: wine.get("exe")?.as_str()?.to_owned(),
-                dll: wine.get("dll")?.as_str()?.to_owned(),
-            })
-        };
-        let engine_ini = |ini: &Value| {
-            let text = |key: &str| ini[key].as_str().unwrap_or_default().to_owned();
-            IniRecord {
-                path: text("path"),
-                existed: switch(ini.get("existed")),
-                mode: small(ini.get("mode")),
-                sha256: text("sha256"),
-            }
-        };
+        let bits = saved.get("bits").filter(|b| b.is_i64() || b.is_u64())?;
         let theirs = saved.get("theirs").and_then(Value::as_array);
         Some(Self {
-            name: text("name").unwrap_or_else(|| format!("App {appid}")),
+            name: text("name")?,
+            target_dir: text("target_dir")?,
             files: files(saved.get("files")?)?,
-            exe: text("exe").unwrap_or_default(),
-            bits: small(saved.get("bits")).unwrap_or(0),
+            exe: text("exe")?,
+            api: text("api")?,
+            bits: small(Some(bits)).unwrap_or(0),
             theirs: theirs
                 .into_iter()
                 .flatten()
                 .filter_map(|name| name.as_str().map(str::to_owned))
                 .collect(),
-            wine: saved.get("wine").and_then(wine),
+            wine: match saved.get("wine") {
+                Some(wine) => Some(Wine::read(wine)?),
+                None => None,
+            },
             backups: match saved.get("backups") {
-                None => Files::new(),
                 Some(map) => files(map)?,
+                None => Files::new(),
             },
             replacing: saved.get("replacing").and_then(files).unwrap_or_default(),
-            engine_ini: saved.get("engine_ini").map(engine_ini),
-            enabled_at: match saved.get("enabled_at") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(at)) => Some(at.clone()).filter(|at| !at.is_empty()),
-                // of another kind: it says that the game is on, unless it is a plain no
-                Some(at) => (switch(Some(at)) != Some(false)).then(|| at.to_string()),
+            engine_ini: match saved.get("engine_ini") {
+                Some(ini) => Some(IniRecord::read(ini)?),
+                None => None,
             },
+            enabled_at: text("enabled_at").filter(|at| !at.is_empty()),
             choices: Choices {
                 autohdr: switch(saved.get("autohdr")).unwrap_or(false),
                 renodx: text("renodx").unwrap_or_default(),
@@ -231,8 +230,6 @@ impl Entry {
             },
             missed: whole(saved.get("missed")),
             autohdr_warned: switch(saved.get("autohdr_warned")).unwrap_or(false),
-            target_dir,
-            api,
             saved: saved.clone(),
         })
     }
@@ -267,8 +264,8 @@ impl Entry {
     }
 
     /// The entry as the file gets it. Keys that are new go to the end.
-    fn write(&mut self, appid: u64) -> &Map<String, Value> {
-        let was = Self::read(appid, &Value::Object(self.saved.clone())).unwrap_or_default();
+    fn write(&mut self) -> &Map<String, Value> {
+        let was = Self::read(&Value::Object(self.saved.clone())).unwrap_or_default();
         let now = self.fields();
         update(&mut self.saved, &was.fields(), now);
         &self.saved
@@ -296,22 +293,15 @@ impl Entry {
     }
 }
 
-/// A damaged list without a last-good copy, when it still is one: some entry of it is a game's.
-fn in_parts(path: &Path) -> Option<Value> {
-    let list = dk::json::parse(&std::fs::read(path).ok()?, None).ok()?;
-    let is_game = |(key, entry): (&String, &Value)| app_id(key).is_some() && entry.is_object();
-    list.as_object()?.iter().any(is_game).then_some(list)
-}
-
 #[derive(Clone)]
 pub struct Manifest {
     path: PathBuf,
     /// The games set up by app id, in the file's order.
     pub entries: IndexMap<u64, Entry>,
-    /// What cannot be read, and every record of a game that has two: kept in the file as it is.
-    pub unread: Map<String, Value>,
     pub problem: String,
     pub recovered: String,
+    /// The last save failed: the list in memory is newer than the file.
+    pub unsaved: bool,
 }
 
 impl Manifest {
@@ -319,15 +309,16 @@ impl Manifest {
         let mut manifest = Self {
             path,
             entries: IndexMap::new(),
-            unread: Map::new(),
             problem: String::new(),
             recovered: String::new(),
+            unsaved: false,
         };
+        let check = |list: &Value| games(list).map(|_| ());
         let options = dk::fs::Json {
             validate: Some(&check),
             ..Default::default()
         };
-        let mut loaded = match dk::fs::load_json(&manifest.path, json!({}), &options) {
+        let loaded = match dk::fs::load_json(&manifest.path, json!({}), &options) {
             Ok(loaded) => loaded,
             Err(e) => {
                 manifest.problem = format!(
@@ -338,102 +329,45 @@ impl Manifest {
             }
         };
         use dk::fs::Status;
-        let parts = (loaded.status == Status::Lost)
-            .then(|| in_parts(&manifest.path))
-            .flatten();
-        if let Some(parts) = parts {
-            loaded.value = parts;
-        } else if loaded.status == Status::Lost {
-            manifest.problem =
-                "The list of games set up is damaged, so no game can be changed. It is kept as it \
-                                is; the Decky log has the details."
-                    .into();
-        }
         if matches!(loaded.status, Status::Lost | Status::Recovered) {
             manifest.recovered = loaded.detail;
         }
-        if let Value::Object(map) = loaded.value {
-            manifest.read(map);
+        match games(&loaded.value) {
+            Ok(games) if loaded.status != Status::Lost => manifest.entries = games,
+            _ => {
+                manifest.problem =
+                    "The list of games set up is damaged, so no game can be changed. It is kept as it \
+                                    is; the Decky log has the details."
+                        .into();
+            }
         }
         manifest
     }
 
-    fn read(&mut self, map: Map<String, Value>) {
-        let games: Vec<u64> = map.keys().filter_map(|key| app_id(key)).collect();
-        for (key, value) in map {
-            let once = |appid: &u64| games.iter().filter(|game| *game == appid).count() == 1;
-            let appid = app_id(&key).filter(once);
-            match appid.and_then(|id| Some((id, Entry::read(id, &value)?))) {
-                Some((appid, entry)) => {
-                    if !is_whole(&value) {
-                        warn!("manifest.json: game {appid} is damaged; what can be read is used");
-                    }
-                    self.entries.insert(appid, entry);
-                }
-                None => {
-                    warn!("manifest.json: entry {key:?} cannot be read and is kept as it is");
-                    self.unread.insert(key, value);
-                }
-            }
-        }
-    }
-
-    /// Refuses a change of a game, or of files in a folder, that an unreadable record speaks of.
-    pub fn may_change(&self, appid: u64, folder: &str) -> Result<(), Error> {
-        let about = |(key, entry): (&String, &Value)| {
-            app_id(key) == Some(appid) || entry["target_dir"].as_str() == Some(folder)
-        };
-        match self.unread.iter().any(about) {
-            true => Err(Error::refusal(UNREADABLE)),
-            false => Ok(()),
-        }
-    }
-
-    /// The list as the file has it now: a change that stopped halfway saved there what it did.
+    /// The list as the file has it now.
     pub fn read_again(&self) -> Self {
         Self::open(self.path.clone())
     }
 
     pub fn save(&mut self) -> Result<(), Error> {
+        self.unsaved = true;
         #[cfg(test)]
         crate::tests::on_save();
         if !self.problem.is_empty() {
             return Err(Error::refusal(self.problem.clone()));
         }
         let entries = self.entries.iter_mut();
-        let mut list: Map<String, Value> = entries
-            .map(|(appid, entry)| {
-                (
-                    appid.to_string(),
-                    Value::Object(entry.write(*appid).clone()),
-                )
-            })
+        let list: Map<String, Value> = entries
+            .map(|(appid, entry)| (appid.to_string(), Value::Object(entry.write().clone())))
             .collect();
-        list.extend(self.unread.clone());
-        let list = Value::Object(list);
-        if check(&list).is_ok() {
-            dk::fs::write_json(&self.path, &list, &Default::default())?;
-            return Ok(());
-        }
-        // still damaged: without the last-good copy, which would then no longer be one
-        let format = dk::fs::Format::default();
-        let text = format!("{}\n", dk::json::dumps(&list, Some(format.indent)));
-        let options = dk::fs::WriteOptions {
-            mode: Some(format.mode),
-            folder_mode: format.folder_mode,
-            ..Default::default()
-        };
-        dk::fs::write_atomic(
-            &self.path,
-            dk::fs::Content::Bytes(text.as_bytes()),
-            &options,
-        )?;
+        dk::fs::write_json(&self.path, &Value::Object(list), &Default::default())?;
+        self.unsaved = false;
         Ok(())
     }
 
     /// The entry of a game as it is now, in the list and in the file.
     pub fn record(&mut self, appid: u64, entry: &mut Entry) -> Result<(), Error> {
-        entry.write(appid);
+        entry.write();
         self.entries.insert(appid, entry.clone());
         self.save()
     }
