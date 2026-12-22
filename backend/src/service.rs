@@ -13,7 +13,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use dk::net::Cancel;
 use dk::rpc::{fail, ok};
@@ -210,7 +209,6 @@ impl Reshade {
             .is_err()
         {
             error!("start: {}", dk::panicked());
-            self.read_list_again();
         }
     }
 
@@ -559,41 +557,24 @@ impl Reshade {
         Ok(self.updates.download(&version).await)
     }
 
-    /// Copying game files and hashing them, off the thread that answers the panel.
-    /// The caller holds `lock`; the others read the list as it was until this ends. It is then what `work` left, also
-    /// after a failure; after a panic it is read from the disk again, unless it is newer than that.
+    /// Copying game files and hashing them, off the thread that answers the panel. The caller holds `lock`; the others
+    /// read the list as it was until this ends. A panic keeps the list as the work left it: what was done until then is
+    /// recorded there, and the file may be older (a failed save).
     async fn change<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Manifest) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
+        let mut manifest = self.manifest.borrow().clone();
         #[cfg(all(test, unix))]
         let work = tests::trial::on_trial(work);
-        let shared = Arc::new(Mutex::new(self.manifest.borrow().clone()));
-        let list = shared.clone();
-        let done = dk::blocking(move || {
-            let mut list = list.lock().unwrap_or_else(PoisonError::into_inner);
-            work(&mut list)
+        let (manifest, result) = dk::blocking(move || {
+            let work = std::panic::AssertUnwindSafe(|| work(&mut manifest));
+            let result = std::panic::catch_unwind(work).unwrap_or_else(|_| Err(dk::panicked()));
+            Ok((manifest, result))
         })
-        .await;
-        let list = shared.lock().unwrap_or_else(PoisonError::into_inner);
-        *self.manifest.borrow_mut() = list.clone();
-        if shared.is_poisoned() {
-            self.read_list_again();
-        }
-        done
-    }
-
-    /// After a panic.
-    fn read_list_again(&self) {
-        if self.manifest.borrow().unsaved {
-            return;
-        }
-        let list = self.manifest.borrow().read_again();
-        if list.problem.is_empty() {
-            *self.manifest.borrow_mut() = list;
-        } else {
-            error!("manifest.json, read again: {}", list.problem); // what is known still says how to undo it
-        }
+        .await?;
+        *self.manifest.borrow_mut() = manifest;
+        result
     }
 
     /// Downloads in flight are cancelled, background tasks stop and no job starts any more.

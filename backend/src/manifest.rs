@@ -300,8 +300,6 @@ pub struct Manifest {
     pub entries: IndexMap<u64, Entry>,
     pub problem: String,
     pub recovered: String,
-    /// The last save failed: the list in memory is newer than the file.
-    pub unsaved: bool,
 }
 
 impl Manifest {
@@ -311,7 +309,6 @@ impl Manifest {
             entries: IndexMap::new(),
             problem: String::new(),
             recovered: String::new(),
-            unsaved: false,
         };
         let check = |list: &Value| games(list).map(|_| ());
         let options = dk::fs::Json {
@@ -344,13 +341,7 @@ impl Manifest {
         manifest
     }
 
-    /// The list as the file has it now.
-    pub fn read_again(&self) -> Self {
-        Self::open(self.path.clone())
-    }
-
     pub fn save(&mut self) -> Result<(), Error> {
-        self.unsaved = true;
         #[cfg(test)]
         crate::tests::on_save();
         if !self.problem.is_empty() {
@@ -361,7 +352,6 @@ impl Manifest {
             .map(|(appid, entry)| (appid.to_string(), Value::Object(entry.write().clone())))
             .collect();
         dk::fs::write_json(&self.path, &Value::Object(list), &Default::default())?;
-        self.unsaved = false;
         Ok(())
     }
 

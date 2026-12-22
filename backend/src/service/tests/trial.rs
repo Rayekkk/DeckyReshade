@@ -394,14 +394,15 @@ fn left(rig: &Rig) -> Vec<String> {
     left
 }
 
-/// Whatever went wrong: nothing is busy, memory says what the disk says (or more, when a save failed), and the user's
-/// files are all somewhere.
+/// Whether the list in memory is the one on the disk.
+fn all_saved(rig: &Rig) -> bool {
+    let list = Manifest::open(rig.reshade.paths.settings_dir.join("manifest.json"));
+    rig.reshade.manifest.borrow().entries == list.entries
+}
+
+/// Whatever went wrong, nothing is busy and the settings are the ones on the disk.
 fn check_after(rig: &Rig, at: &str) {
     assert_eq!(rig.reshade.job.borrow().task, "", "{at}: still busy");
-    let list = Manifest::open(rig.reshade.paths.settings_dir.join("manifest.json"));
-    let known = rig.reshade.manifest.borrow();
-    let same = known.unsaved || known.entries == list.entries;
-    assert!(same, "{at}: the list in memory is not the one on the disk");
     let settings = Settings::load(&rig.reshade.settings_path());
     assert_eq!(*rig.reshade.settings.borrow(), settings, "{at}");
     assert!(rig.reshade.lock.try_lock().is_ok(), "{at}: locked");
@@ -459,13 +460,21 @@ fn on_the_stand(change: &Change, trouble: Trouble, untroubled: &[String]) -> boo
     }
     check_after(&rig, &at);
     check_users_files(&rig, another, &at);
+    // cut off in the middle, the work may have done more than the list on the disk says
+    let newer = !all_saved(&rig);
+    let whole = matches!(trouble, Trouble::PanicHere | Trouble::PanicAfter);
+    assert!(
+        !newer || !whole,
+        "{at}: the list in memory is not the one on the disk"
+    );
     if change.name == "session_ended" {
         return hit; // the session is over: there is no second end of it
     }
     let again = rig.call(change.name, change.args.clone());
     assert_eq!(again["ok"], !change.offline, "{at}, again: {again}");
     check_after(&rig, &at);
-    if rig.reshade.manifest.borrow().unsaved {
+    if !all_saved(&rig) {
+        assert!(newer, "{at}, again: not saved");
         rig.reshade.manifest.borrow_mut().save().unwrap(); // as the next change of any game does
     }
     // on a full disk the game is off with the other ReShade back, which another API leaves where it is
@@ -502,6 +511,7 @@ fn a_call_that_failed_says_why_and_works_when_made_again() {
         let name = format!("{} {}", change.name, change.args);
         assert_eq!(answer["ok"], !change.offline, "{name}: {answer}");
         check_after(&rig, &name);
+        assert!(all_saved(&rig), "{name}: not saved");
         let untroubled = left(&rig);
         if let Some((set, unset, why)) = change.refused {
             let rig = ready(&change);
@@ -512,6 +522,7 @@ fn a_call_that_failed_says_why_and_works_when_made_again() {
             assert!(error.contains(why), "{name}: {error}");
             unset(&rig);
             check_after(&rig, &name);
+            assert!(all_saved(&rig), "{name}, refused: not saved");
             rig.call(change.name, change.args.clone());
             assert_same(&left(&rig), &untroubled, &format!("{name}, refused before"));
         }
@@ -549,6 +560,21 @@ fn a_panic_anywhere_in_the_work_on_files_leaves_a_state_to_go_on_from() {
         }
     }
     assert!(hits > 100, "{hits}");
+}
+
+/// A game was turned off on a full disk, so the list there still has it: a panic in a later change does not bring it
+/// back.
+#[test]
+fn a_panic_does_not_bring_back_a_list_older_than_the_one_in_memory() {
+    let changes = changes();
+    let off = changes.iter().find(|c| c.name == "disable_game").unwrap();
+    let rig = ready(off);
+    let (answer, _) = in_trouble(&rig, Trouble::DiskFull, off);
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(!all_saved(&rig));
+    let (answer, hit) = in_trouble(&rig, Trouble::PanicAfter, off);
+    assert!(hit && answer["error"] == dk::rpc::UNEXPECTED, "{answer}");
+    assert!(rig.reshade.manifest.borrow().entries.is_empty());
 }
 
 /// Turning a game on was cut off, and the start that finishes it panics halfway: the calls get their answers, and the
