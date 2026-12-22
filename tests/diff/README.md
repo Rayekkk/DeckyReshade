@@ -64,12 +64,15 @@ Known differences from 1.1.0, not in the cases:
 - An executable or a game folder whose path is not UTF-8: 1.1.0 offered it with `\udcXX` escapes and then failed to save
   the game when it was turned on; the Rust backend turns it on and keeps each of those bytes in the list as NUL and a
   private-use character (`backend/src/paths.rs`). A UTF-8 path is written as 1.1.0 wrote it, whatever is in it.
+  After going back to 1.1.0, such a folder (with NUL) stops a version switch there for the games after it in the list;
+  deliberate, only these folders are affected.
 - The Wine setting of an OpenGL or DirectX 10 game is in the list on the disk before it is in `user.reg`; 1.1.0 did it the
   other way round, so a stop between the two left the setting there for good. A game that was on without one and is cut
   off there is turned off at the next start.
 - Two games over one folder, and a new build that is in the list but did not get written: turning the first one off gives
-  the other the SHA-256 of the DLL that is there. 1.1.0 gave it the new one, so our older DLL stayed and another ReShade
-  did not come back.
+  the other the SHA-256 of the DLL that is there, so turning that one off takes it out and puts another ReShade back.
+  1.1.0 took the files away from both games when the first was turned off, and never set another ReShade aside: it
+  refused the folder.
 - An empty SHA-256 of a DLL set aside, typed into the list, counts as set aside: replacing it is not asked about again.
 - After a file that could not be removed while a game changed its API, `theirs` can stand before `backups` in the
   game's entry instead of after it.

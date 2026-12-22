@@ -981,7 +981,9 @@ impl Change<'_> {
 
     /// The Wine setting for an API that Proton does not load from the game folder by itself.
     fn override_dll(&mut self, setup: &Setup) -> Result<(), Error> {
-        if setup.prefix.is_empty() || self.entry.wine.is_some() {
+        // in a game that is not on, a setting in the list may have been cut off before it got into user.reg
+        let on = self.entry.enabled_at.is_some();
+        if setup.prefix.is_empty() || (on && self.entry.wine.is_some()) {
             return Ok(());
         }
         if prefix_in_use(setup.prefix) {

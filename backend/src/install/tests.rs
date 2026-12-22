@@ -294,77 +294,98 @@ fn a_new_build_names_the_games_it_could_not_reach() {
     assert_eq!(done, refreshed(0, &[], &[]));
 }
 
-/// The same for a game with a Wine setting, whether it was off or already on without one: what the plugin added goes, the
-/// same setting of the user's stays.
-#[test]
 #[cfg(unix)]
-fn a_wine_setting_cut_at_any_step_is_never_left_behind() {
-    let without = "WINE REGISTRY Version 2\n\n[Software\\\\Other] 1\n\"a\"=\"b\"\n";
-    let users = format!(
-        "{without}\n{} 1\n\"dxgi\"=\"native,builtin\"\n",
-        section("game.exe")
-    );
-    for (registry, was_on) in [(without, false), (without, true), (&users, false)] {
-        let ready = || {
-            let dir = Dir::new();
-            std::fs::create_dir_all(dir.at("prefix/pfx")).unwrap();
-            dir.write("prefix/pfx/user.reg", registry);
-            if was_on {
-                dir.enable(&mut dir.manifest()).unwrap();
+const SETTING: &str = "\"dxgi\"=\"native,builtin\"";
+#[cfg(unix)]
+const NO_WINE_SETTING: &str = "WINE REGISTRY Version 2\n\n[Software\\\\Other] 1\n\"a\"=\"b\"\n";
+
+/// The same for a game with a Wine setting, cut off at every step: what the plugin added goes, the same setting of the
+/// user's stays. When the next start could not clean up (something runs in the prefix), turning the game on again makes
+/// the setting if it is missing.
+#[cfg(unix)]
+fn cut_a_wine_setting(registry: &str, was_on: bool) {
+    use crate::tests::Running;
+    let ready = || {
+        let dir = Dir::new();
+        std::fs::create_dir_all(dir.at("prefix/pfx")).unwrap();
+        dir.write("prefix/pfx/user.reg", registry);
+        if was_on {
+            dir.enable(&mut dir.manifest()).unwrap();
+        }
+        dir
+    };
+    let turn_on = |dir: &Dir, manifest: &mut Manifest| {
+        let prefix = dir.text("prefix");
+        enable(
+            manifest,
+            &Setup {
+                prefix: &prefix,
+                ..dir.setup(&dir.game(70, "game"), |_| {})
+            },
+        )
+    };
+    let dir = ready();
+    fault::record();
+    turn_on(&dir, &mut dir.manifest()).unwrap();
+    let steps = fault::steps().len();
+    fault::clear();
+    assert!(dir.read("prefix/pfx/user.reg").contains(SETTING));
+    for step in 0..steps {
+        for (kill, cleaned) in [(true, true), (true, false), (false, true)] {
+            let at = format!("step {step}, kill {kill}, cleaned {cleaned}");
+            let dir = ready();
+            let mut manifest = dir.manifest();
+            match kill {
+                true => fault::kill_at_step(step),
+                false => fault::fail_at_step(step, fault::ENOSPC),
             }
-            dir
-        };
-        let turn_on = |dir: &Dir, manifest: &mut Manifest| {
-            let prefix = dir.text("prefix");
-            enable(
-                manifest,
-                &Setup {
-                    prefix: &prefix,
-                    ..dir.setup(&dir.game(70, "game"), |_| {})
-                },
-            )
-        };
-        let dir = ready();
-        fault::record();
-        turn_on(&dir, &mut dir.manifest()).unwrap();
-        let steps = fault::steps().len();
-        fault::clear();
-        assert!(
-            dir.read("prefix/pfx/user.reg")
-                .contains("\"dxgi\"=\"native,builtin\"")
-        );
-        for step in 0..steps {
-            for kill in [true, false] {
-                let at = format!("step {step}, kill {kill}, was on {was_on}, {registry}");
-                let dir = ready();
-                let mut manifest = dir.manifest();
-                match kill {
-                    true => fault::kill_at_step(step),
-                    false => fault::fail_at_step(step, fault::ENOSPC),
-                }
-                let _ = turn_on(&dir, &mut manifest);
-                fault::clear();
-                if was_on && !kill {
-                    let on =
-                        |m: &Manifest| m.entries.get(&70).is_some_and(|e| e.enabled_at.is_some());
-                    assert!(on(&manifest), "{at}: a game that was on stays on");
-                }
-                let mut next = dir.manifest();
-                assert_eq!(next.problem, "", "{at}");
-                finish(&mut next);
-                match next.entries.get(&70) {
-                    None => dir.assert_off(&at),
-                    Some(entry) => {
-                        dir.assert_on(&at);
-                        let set = dir.read("prefix/pfx/user.reg") != registry;
-                        assert_eq!(entry.wine.is_some(), set, "{at}");
-                    }
-                }
-                let _ = disable(&mut next, 70);
-                assert_eq!(dir.read("prefix/pfx/user.reg"), registry, "{at}");
+            let _ = turn_on(&dir, &mut manifest);
+            fault::clear();
+            if was_on && !kill {
+                let on = |m: &Manifest| m.entries.get(&70).is_some_and(|e| e.enabled_at.is_some());
+                assert!(on(&manifest), "{at}: a game that was on stays on");
             }
+            let mut next = dir.manifest();
+            assert_eq!(next.problem, "", "{at}");
+            let game = (!cleaned).then(|| Running::new("sh", ("WINEPREFIX", &dir.text("prefix"))));
+            finish(&mut next);
+            drop(game);
+            if !cleaned {
+                turn_on(&dir, &mut next).unwrap();
+                let set = dir.read("prefix/pfx/user.reg").contains(SETTING);
+                assert!(set, "{at}: on without its Wine setting");
+            }
+            match next.entries.get(&70) {
+                None => dir.assert_off(&at),
+                Some(entry) => {
+                    dir.assert_on(&at);
+                    let set = dir.read("prefix/pfx/user.reg") != registry;
+                    assert_eq!(entry.wine.is_some(), set, "{at}");
+                }
+            }
+            let _ = disable(&mut next, 70);
+            assert_eq!(dir.read("prefix/pfx/user.reg"), registry, "{at}");
         }
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_wine_setting_cut_in_a_game_that_was_off() {
+    cut_a_wine_setting(NO_WINE_SETTING, false);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_wine_setting_cut_in_a_game_that_was_on() {
+    cut_a_wine_setting(NO_WINE_SETTING, true);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_wine_setting_of_the_users_is_there_after_any_cut() {
+    let users = format!("{NO_WINE_SETTING}\n{} 1\n{SETTING}\n", section("game.exe"));
+    cut_a_wine_setting(&users, false);
 }
 
 /// A new build that did not get into a folder two entries share: whichever is turned off first, the last one takes our
