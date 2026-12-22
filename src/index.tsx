@@ -20,7 +20,7 @@ type Page = "games" | "game" | "shaders" | "reshade" | "troubleshooting" | "abou
 
 // One updater per plugin load: a check or download keeps running while the QAM is closed or the page changes.
 let updates: UpdateController | null = null;
-const updater = () => (updates ??= new UpdateController({ check: checkForUpdates, download: performUpdate }, "deckyreshade"));
+const updater = () => (updates ??= new UpdateController({ check: checkForUpdates, download: performUpdate, channels: true }, "deckyreshade"));
 
 const gameSummary = (g?: Enabled) => !g ? "ReShade off"
   : `ReShade on · ${API_LABEL[g.api] ?? g.api}${g.autohdr ? " · AutoHDR" : ""}${g.renodx ? " · RenoDX" : ""}`;

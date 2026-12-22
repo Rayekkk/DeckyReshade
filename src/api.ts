@@ -5,7 +5,7 @@
 // The backend's answers and calls. Every call answers { ok, error?, state?, ... } (DeckyKit D2); callers go
 // through settle() so a dead backend is an answer too, never a rejected promise.
 import { callable } from "@decky/api";
-import { UpdateCheck, UpdateDownload } from "@rayek/deckykit/frontend/about";
+import { UpdateChannel, UpdateCheck, UpdateDownload } from "@rayek/deckykit/frontend/about";
 import { Result } from "@rayek/deckykit/frontend/result";
 
 export const APIS = ["dxgi", "d3d9", "d3d10", "d3d11", "d3d12", "opengl32", "dinput8"] as const;
@@ -101,5 +101,5 @@ export const sessionStarted = callable<[number], Result<never> & { managed?: boo
 export const sessionEnded = callable<[number], Result<never> & { managed?: boolean; loaded?: boolean; warning?: string }>("session_ended");
 export const getLogs = callable<[number, string], Result<never> & { plugin?: string; reshade?: string }>("get_logs");
 export const saveReport = callable<[], Result<never> & { path?: string }>("save_report");
-export const checkForUpdates = callable<[], UpdateCheck>("check_for_updates");
-export const performUpdate = callable<[string], UpdateDownload>("perform_update");
+export const checkForUpdates = callable<[channel?: UpdateChannel], UpdateCheck>("check_for_updates");
+export const performUpdate = callable<[version: string, channel?: UpdateChannel], UpdateDownload>("perform_update");

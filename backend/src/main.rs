@@ -162,14 +162,14 @@ fn plugin(reshade: Rc<Reshade>, ready: Ready) -> Plugin {
             &rpc,
             "check_for_updates",
             &[],
-            &[],
+            &[("channel", json!("stable"))],
             on(r, Reshade::check_for_updates),
         )
         .rpc(
             &rpc,
             "perform_update",
             &["expected_version"],
-            &[],
+            &[("channel", json!("stable"))],
             on(r, Reshade::perform_update),
         )
         .on_main(move || async move {

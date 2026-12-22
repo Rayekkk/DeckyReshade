@@ -8,6 +8,7 @@ All notable changes to DeckyReshade, newest first.
 
 - **Games:** a game whose folder or program has a name in an old character set (not UTF-8) can be turned on like any
   other.
+- **Updates:** **Update channel** in About, Stable or Beta. Beta also offers test versions before their full release.
 
 ### 🔧 Changed
 

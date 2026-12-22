@@ -555,12 +555,31 @@ test('plugin updates: no published release is not "up to date"; a newer one can 
     download_available: true, asset_name: 'DeckyReshade-0.2.0.zip' });
   await settle();
   click(h.render(), 'Update to 0.2.0');
-  assert.deepEqual(h.calls.find(c => c.name === 'perform_update').args, ['0.2.0']);
+  assert.deepEqual(h.calls.find(c => c.name === 'perform_update').args, ['0.2.0', 'stable']);
   h.respond('perform_update', { ok: true, path: '/home/deck/Downloads/DeckyReshade-0.2.0.zip', sha256: 'ab', plugin: 'X', version: '0.2.0' });
   await settle();
   tree = h.render();
   assert.ok(find(tree, 'Field', '0.2.0 downloaded'));
   assert.ok(findText(tree, '~/Downloads/DeckyReshade-0.2.0.zip'), 'the path inside home as ~/');
+});
+
+test('the update channel chosen in About goes with every check and download', async () => {
+  const h = panel();
+  const newer = latest_version => ({ ok: true, current_version: '0.1.0', latest_version, update_available: true, download_available: true });
+  const args = name => h.calls.filter(c => c.name === name).map(c => c.args);
+  const tree = await open(h, state());
+  h.respond('check_for_updates', newer('0.2.0'));
+  await settle();
+  find(tree, 'Field', 'About').props.onActivate();
+  click(h.render(), 'Update to 0.2.0');
+  h.respond('perform_update', { ok: false, error: 'The disk is full.' });
+  await settle();
+  find(h.render(), 'DropdownItem', 'Update channel').props.onChange({ data: 'beta' });
+  h.respond('check_for_updates', newer('0.3.0-pre.1'));
+  await settle();
+  click(h.render(), 'Update to 0.3.0-pre.1');
+  assert.deepEqual(args('check_for_updates'), [['stable'], ['beta']]);
+  assert.deepEqual(args('perform_update'), [['0.2.0', 'stable'], ['0.3.0-pre.1', 'beta']]);
 });
 
 test('B and the back button go back one page, and the row that opened the page takes the focus again', async () => {

@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use dk::net::Cancel;
 use dk::rpc::{fail, ok};
-use dk::update::{Config, Updates};
+use dk::update::{Channel, Config, Updates};
 use dk::{Error, json};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -549,12 +549,15 @@ impl Reshade {
         Ok(json!({"ok": true, "mods": mods}))
     }
 
-    pub async fn check_for_updates(self: Rc<Self>, (): ()) -> Result<Value, Error> {
-        Ok(self.updates.check(true).await)
+    pub async fn check_for_updates(self: Rc<Self>, (channel,): (Channel,)) -> Result<Value, Error> {
+        Ok(self.updates.check_in(channel, true).await)
     }
 
-    pub async fn perform_update(self: Rc<Self>, (version,): (String,)) -> Result<Value, Error> {
-        Ok(self.updates.download(&version).await)
+    pub async fn perform_update(
+        self: Rc<Self>,
+        (version, channel): (String, Channel),
+    ) -> Result<Value, Error> {
+        Ok(self.updates.download_from(channel, &version).await)
     }
 
     /// Copying game files and hashing them, off the thread that answers the panel. The caller holds `lock`; the others
