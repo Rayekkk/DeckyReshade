@@ -2,6 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 //! The panel's calls on a Steam library with one game, ReShade installed and no network.
 use super::*;
+use crate::plugin;
 use dk::steam::fake::FakeSteam;
 use games::tests::pe;
 
@@ -47,7 +48,7 @@ impl Rig {
 
     /// What the panel gets for a call of the started plugin.
     fn call(&self, method: &str, args: Value) -> Value {
-        let ready = Ready::new();
+        let ready = dk::rpc::Ready::new();
         ready.set();
         let args = args.as_array().unwrap().clone();
         let plugin = plugin(self.reshade.clone(), ready);
@@ -322,7 +323,7 @@ fn a_switch_names_the_games_it_did_not_reach() {
             failed: failed.iter().map(|&f| f.into()).collect(),
             left: left.iter().map(|&l| l.into()).collect(),
         };
-        switch_note("6.9.0", &done)
+        jobs::switch_note("6.9.0", &done)
     };
     assert_eq!(note(&[], &[]), "");
     let failed = note(&["A (disk full)"], &[]);
@@ -647,7 +648,10 @@ fn the_plugin_log_names_no_account() {
         let home = std::env::temp_dir().join(format!("reshade-log-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let run = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "tests::calls::the_plugin_log_names_no_account"])
+            .args([
+                "--exact",
+                "service::tests::calls::the_plugin_log_names_no_account",
+            ])
             .env("DRL_PLUGIN_LOG", home.join("plugin.log"))
             .env("DECKY_USER_HOME", &home)
             .env("TMPDIR", &home) // the fake Steam goes there
