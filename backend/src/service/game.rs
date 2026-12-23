@@ -131,6 +131,9 @@ impl Reshade {
         self: Rc<Self>,
         (appid, exe, api, autohdr, renodx, replace): (u64, String, String, bool, String, bool),
     ) -> Result<Value, Error> {
+        // not the whole entry: a counted session or a followed move is no other choice
+        let choice = |plugin: &Self| plugin.entry(appid).map(|e| (e.exe, e.api, e.choices));
+        let before = choice(&self);
         let mut wanted = self.check_choices(appid, exe, api, autohdr, renodx).await?;
         let prefix = self.wine_prefix_for(&wanted)?;
         let ini = self.engine_ini_for(&wanted, &prefix)?;
@@ -147,6 +150,12 @@ impl Reshade {
         self.download_renodx(&mut wanted).await?;
         let _lock = self.lock.lock().await;
         self.check_again(&wanted, ini.as_ref())?;
+        if choice(&self) != before {
+            return Err(Error::refusal(
+                "ReShade was turned on, off or changed in this game meanwhile, so this change was not made. Try again \
+                 if you still want it.",
+            ));
+        }
         if autohdr {
             self.ensure_autohdr().await?;
         }

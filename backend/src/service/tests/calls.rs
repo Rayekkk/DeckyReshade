@@ -322,6 +322,40 @@ fn a_game_that_went_while_a_call_waited_gets_no_files_at_its_old_place() {
     }
 }
 
+/// Turned off, or set up in another way, while a call waited for its download: the newer choice stays.
+#[test]
+fn a_change_that_waited_does_not_undo_a_newer_one() {
+    for newer in ["off", "d3d11"] {
+        let rig = Rig::new("newer-choice");
+        assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+        let reshade = rig.reshade.clone();
+        let enable = |api: &str| {
+            let args = (10, "game.exe".into(), api.into(), false, "".into(), false);
+            tokio::task::spawn_local(reshade.clone().enable_game(args))
+        };
+        let error = rig.run(async {
+            let lock = reshade.lock.lock().await;
+            // both wait, the newer one first in line: as after a download that took longer
+            let first = match newer {
+                "off" => tokio::task::spawn_local(reshade.clone().disable_game((10,))),
+                api => enable(api),
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let late = enable("d3d9");
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            assert!(!first.is_finished() && !late.is_finished());
+            drop(lock);
+            assert_eq!(first.await.unwrap()?["ok"], true);
+            Ok(json!(late.await.unwrap().unwrap_err().message()))
+        });
+        assert!(error.as_str().unwrap().contains("meanwhile"), "{error}");
+        assert!(!rig.game.join("d3d9.dll").exists(), "{newer}");
+        assert_eq!(rig.game.join("d3d11.dll").exists(), newer == "d3d11");
+        // a counted session is no other choice
+        assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+    }
+}
+
 /// The same between the last scan and turning off: the files that went with the game are taken out of its new folder.
 #[test]
 fn a_game_moved_since_the_scan_is_turned_off_where_it_is() {
