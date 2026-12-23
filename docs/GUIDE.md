@@ -226,8 +226,9 @@ panel's texts, not by the picture:
   back;
 - turning ReShade off is refused while an Unreal Engine game set up with Engine.ini runs (Satisfactory), and nothing changes;
 - a missing Standard effects package installed again from the Shaders page;
-- the daily update from ReShade 6.8.0 to 6.9.0, and Hollow Knight started with 6.9.0. **Simulated:** the time of the last
-  check was moved back by hand, and Hollow Knight was the only game set up.
+- the update from ReShade 6.8.0 to 6.9.1 when the plugin starts, and Hollow Knight started with 6.9.1, with AutoHDR in HDR.
+  **Simulated:** the choice of the latest version and the time of the last check were written into the plugin's files by
+  hand, and Hollow Knight was the only game set up.
 
 Not tested yet: DirectX 8 and 10 games, non-Steam games, the Steam Deck and other handhelds.
 
