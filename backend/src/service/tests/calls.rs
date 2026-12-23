@@ -408,6 +408,65 @@ fn an_update_at_the_start_reaches_a_game_that_moved() {
     assert_eq!(std::fs::read(dll).unwrap(), b"newest");
 }
 
+/// Decky stopped during the download of another build or version, with the setting saved already.
+#[test]
+fn a_start_finishes_a_switch_that_was_cut_off() {
+    let of_65 = json!({"version": "6.5.1", "addon": true});
+    for (settings, damaged, want) in [
+        (json!({"version": "6.5.1", "addon": false}), false, "6.5.1"),
+        (
+            json!({"version": "6.4.1", "addon": true}),
+            false,
+            "6.4.1-addon",
+        ),
+        // the same choice, no choice of the build that can be read, or no list of games: as it was
+        (of_65.clone(), false, "6.5.1-addon"),
+        (json!({"version": "6.5.1"}), false, "6.5.1-addon"),
+        (
+            json!({"version": "6.4.1", "addon": true}),
+            true,
+            "6.5.1-addon",
+        ),
+    ] {
+        let rig = Rig::new("cut-switch");
+        assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+        for build in ["6.5.1", "6.4.1-addon", "6.5.1-addon"] {
+            for bits in [32, 64] {
+                let dll = format!("{build}/ReShade{bits}.dll");
+                let dll = rig.reshade.reshade_root().join(dll);
+                rig.steam.file(&dll, build.as_bytes());
+            }
+        }
+        std::fs::write(rig.game.join("dxgi.dll"), "dll").unwrap();
+        rig.steam.file(
+            &rig.reshade.settings_path(),
+            settings.to_string().as_bytes(),
+        );
+        rig.reshade.save_release().unwrap();
+        rig.reshade.start();
+        if damaged {
+            rig.reshade.manifest.borrow_mut().problem = "damaged".into();
+        }
+        rig.run(async {
+            rig.reshade.start_tasks();
+            let tasks = rig.reshade.tasks.take();
+            for task in tasks {
+                task.await.unwrap();
+            }
+            Ok(Value::Null)
+        });
+        let state = rig.reshade.state();
+        assert_eq!(state["job"], json!({"task": "", "error": ""}), "{settings}");
+        let release = rig.reshade.release.borrow();
+        let version = release.version.as_deref().unwrap();
+        let used = release::variant(version, release.addon.unwrap());
+        assert_eq!(used, want, "{settings}, damaged {damaged}");
+        let game = std::fs::read_to_string(rig.game.join("dxgi.dll")).unwrap();
+        let moved = want != "6.5.1-addon";
+        assert_eq!(game, if moved { want } else { "dll" }, "{settings}");
+    }
+}
+
 /// Removed from Steam with its folder left behind: still listed with its name, and turned off by its App ID.
 #[test]
 fn a_game_that_left_the_library_can_be_turned_off() {

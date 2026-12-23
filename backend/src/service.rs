@@ -268,7 +268,10 @@ impl Reshade {
                 error!("startup scan: {e}");
             }
             // after the scan has followed the games that moved: an update skips one that is not at its old place
-            if s.update_due() {
+            if s.switch_unfinished() {
+                s.job("Finishing the ReShade switch…", false, Work::ApplyVersion)
+                    .await;
+            } else if s.update_due() {
                 s.job("Checking for a new ReShade…", true, Work::Update)
                     .await;
             }
@@ -285,6 +288,17 @@ impl Reshade {
                 }
             });
         }
+    }
+
+    /// Whether a switch of the build or version was cut off after its setting was saved: games still have the other one.
+    fn switch_unfinished(&self) -> bool {
+        let settings = self.settings.borrow();
+        self.manifest.borrow().problem.is_empty()
+            && self.installed().is_some_and(|installed| {
+                // an unreadable setting is no choice of the add-on build, which some online games do not allow
+                (settings.addon_read && settings.addon != self.addon_installed())
+                    || (settings.version != "latest" && settings.version != installed)
+            })
     }
 
     /// With "latest": reshade.me is asked once a day, and a newer ReShade that came with a plugin update waits for
@@ -390,6 +404,7 @@ impl Reshade {
         let _lock = self.settings_lock.lock().await; // each write starts from what the one before it saved
         let mut settings = self.settings.borrow().clone();
         change(&mut settings);
+        settings.addon_read = true; // the file has it from now on
         settings.save(&self.settings_path()).map_err(|e| {
             error!("settings not saved: {e}");
             Error::refusal(format!("The settings could not be saved ({}).", e.shown()))
