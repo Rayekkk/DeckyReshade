@@ -1205,7 +1205,7 @@ fn other_reshades_in_a_folder_are_found() {
     // a game set up: its own DLL only, whatever took its place
     let mut entry = Entry::new("Game", &folder);
     entry.api = "d3d11".into();
-    entry.will_write("d3d11.dll", "sum");
+    entry.files.insert("d3d11.dll".into(), "sum".into());
     let other = json!({"api": "d3d11", "reshade": false, "version": ""});
     assert_eq!(
         others(&folder, Some(&entry), &[entry.clone()], &build),
@@ -1960,6 +1960,75 @@ fn a_game_is_forgotten_when_uninstalled_not_when_its_card_is_out() {
     assert_eq!(reg, b"WINE\n");
 }
 
+/// Two switches in a row that a full disk stops at the same step, any of them: our DLL is still known as ours.
+#[test]
+#[cfg(unix)]
+fn a_dll_two_failed_switches_ago_is_still_ours() {
+    let build = |dir: &Dir, version: &str| {
+        dir.write("src/dxgi.dll", version);
+        dir.write("src/AutoHDR.addon64", version);
+    };
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    build(&dir, "ReShade v2");
+    fault::record();
+    refresh(&mut manifest, |_| Ok(dir.sources()));
+    let steps = fault::steps().len();
+    fault::clear();
+    for step in 0..steps {
+        let at = format!("step {step}");
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        for version in ["ReShade v2", "ReShade v3"] {
+            build(&dir, version);
+            fault::fail_at_step(step, fault::ENOSPC);
+            refresh(&mut manifest, |_| Ok(dir.sources()));
+            fault::clear();
+        }
+        let mut manifest = dir.manifest();
+        let done = refresh(&mut manifest, |_| Ok(dir.sources()));
+        assert_eq!((done.failed.len(), done.left.len()), (0, 0), "{at}");
+        assert_eq!(dir.read("game/dxgi.dll"), "ReShade v3", "{at}");
+        assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0], "{at}");
+        dir.assert_off(&at);
+    }
+}
+
+/// The same when the second build comes with turning the game on again.
+#[test]
+#[cfg(unix)]
+fn a_dll_a_failed_switch_left_is_ours_when_turning_on_again_fails_too() {
+    let ready = || {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        // the switch was recorded and never written
+        let entry = &mut manifest.entries[&70];
+        let old = entry.files["dxgi.dll"].clone();
+        entry.files["dxgi.dll"] = dk::fs::sha256(b"ReShade v2");
+        entry.replacing.insert("dxgi.dll".into(), old);
+        manifest.save().unwrap();
+        dir.write("src/dxgi.dll", "ReShade v3");
+        (dir, manifest)
+    };
+    let (dir, mut manifest) = ready();
+    fault::record();
+    dir.enable(&mut manifest).unwrap();
+    let steps = fault::steps().len();
+    fault::clear();
+    for step in 0..steps {
+        let (dir, mut manifest) = ready();
+        fault::fail_at_step(step, fault::ENOSPC);
+        let _ = dir.enable(&mut manifest);
+        fault::clear();
+        let kept = disable(&mut dir.manifest(), 70).unwrap();
+        assert_eq!(kept, [""; 0], "step {step}");
+        dir.assert_off(&format!("step {step}"));
+    }
+}
+
 /// A folder the system lets nobody write: the game stays in the list until its files are out.
 #[test]
 #[cfg(unix)]
@@ -2088,6 +2157,31 @@ fn a_linked_engine_ini_comes_back_where_the_link_leads() {
     assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
     assert!(dir.at("cfg/Engine.ini").is_symlink());
     assert_eq!(dir.read("sync/Engine.ini"), "[Core]\r\na=1\r\n");
+    dir.assert_off("off");
+}
+
+#[test]
+fn a_dll_the_user_put_in_place_of_ours_is_theirs_also_when_it_is_the_new_build() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    dir.write("game/dxgi.dll", "ReShade v2");
+    dir.write("src/dxgi.dll", "ReShade v2");
+    let done = refresh(&mut manifest, |_| Ok(dir.sources()));
+    assert_eq!(done, Refreshed::default());
+    assert_eq!(disable(&mut manifest, 70).unwrap(), ["dxgi.dll"]);
+    assert_eq!(dir.read("game/dxgi.dll"), "ReShade v2");
+}
+
+#[test]
+fn a_dll_that_is_ours_since_is_not_named_as_the_users() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("game/dxgi.dll", "ReShade v1"); // the same as ours
+    dir.enable(&mut manifest).unwrap();
+    dir.remove("game/dxgi.dll");
+    dir.enable(&mut manifest).unwrap();
+    assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
     dir.assert_off("off");
 }
 

@@ -183,11 +183,12 @@ impl Entry {
         }
     }
 
-    /// Records a file about to be written; `replacing` keeps the hash of one replaced until the write is done.
-    pub fn will_write(&mut self, name: &str, sha256: &str) {
-        let old = self.files.insert(name.to_owned(), sha256.to_owned());
-        if let Some(old) = old.filter(|old| old != sha256) {
-            self.replacing.insert(name.to_owned(), old);
+    /// Records a file about to be written; `replacing` keeps the hash of the one it replaces (`found`, ours) until the
+    /// write is done. That is the one on the disk: the last one recorded may never have been written.
+    pub fn will_write(&mut self, name: &str, sha256: &str, found: Option<&str>) {
+        self.files.insert(name.to_owned(), sha256.to_owned());
+        if let Some(found) = found.filter(|found| *found != sha256) {
+            self.replacing.insert(name.to_owned(), found.to_owned());
         }
     }
 

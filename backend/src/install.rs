@@ -799,6 +799,8 @@ struct NewFile {
     name: String,
     sha256: String,
     data: Vec<u8>,
+    /// the file of ours that is in its place now
+    found: Option<String>,
 }
 
 /// What turning a game on does with the files of its build.
@@ -938,6 +940,7 @@ fn read_sources(sources: &Sources) -> Result<Vec<NewFile>, Error> {
             name: name.clone(),
             sha256: dk::fs::sha256(&data),
             data,
+            found: None,
         })
     };
     sources.iter().map(read).collect()
@@ -956,7 +959,7 @@ fn plan(
     let there = of_folder(manifest, target);
     let same_bits = of_bits(there.clone(), setup.bits);
     let mut plan = Plan::default();
-    for file in new {
+    for mut file in new {
         let name = &file.name;
         let place = path(target).join(name);
         if !lexists(&place) {
@@ -971,10 +974,12 @@ fn plan(
             return Err(not_ours(name));
         };
         if known.wrote(name, &found) {
+            file.found = Some(found);
             plan.put.push(file);
         } else if found == file.sha256 {
             plan.theirs.push(file.name);
         } else if put_there(&same_bits, name, &found) {
+            file.found = Some(found);
             plan.put.push(file); // an older build of ours, from the folder's other entry
         } else if name == COMPILER {
             if !sm51(&place)? {
@@ -1065,7 +1070,8 @@ impl Change<'_> {
 
     fn put_files(&mut self, files: &[NewFile]) -> Result<(), Error> {
         for file in files {
-            self.entry.will_write(&file.name, &file.sha256);
+            let found = file.found.as_deref();
+            self.entry.will_write(&file.name, &file.sha256, found);
         }
         self.save()?; // before the first file exists, so a crash can still be undone
         for file in files {
@@ -1082,7 +1088,7 @@ impl Change<'_> {
             return Ok(());
         };
         let data = crlf(preset);
-        self.entry.will_write(PRESET, &dk::fs::sha256(&data));
+        self.entry.will_write(PRESET, &dk::fs::sha256(&data), None);
         self.save()?;
         write_text(&file, &data)
     }
@@ -1295,16 +1301,23 @@ fn refresh_game(
             return Err(Error::refusal("its folder is not available"));
         }
         let found = dk::fs::sha256_file(&path(&join(&target, name))).ok();
-        if found.is_some_and(|f| f == sha256 || put_there(&there, name, &f)) {
+        // the same bytes as the new build, but not ours: the user's
+        let found = found.filter(|found| put_there(&there, name, found));
+        if found.is_some() {
             let name = name.clone();
-            new.push(NewFile { name, sha256, data });
+            new.push(NewFile {
+                name,
+                sha256,
+                data,
+                found,
+            });
         }
     }
     if new.is_empty() {
         return Ok((false, left));
     }
     for file in &new {
-        entry.will_write(&file.name, &file.sha256);
+        entry.will_write(&file.name, &file.sha256, file.found.as_deref());
     }
     if let Err(e) = manifest.record(appid, &mut entry) {
         manifest.entries.insert(appid, before);
@@ -1402,6 +1415,7 @@ fn turn_off(
     let theirs = entry.theirs.iter();
     let mut kept: Vec<String> = theirs
         .filter(|name| folder.join(name).exists())
+        .filter(|name| !entry.files.contains_key(*name)) // ours since: `take_out` tells
         .filter(|name| !another_put(manifest, appid, &entry.target_dir, name))
         .cloned()
         .collect();
