@@ -87,6 +87,8 @@ Known differences from 1.1.0, not in the cases:
   other file and skipped such a game without a word.
 - A comma in a folder name in the search paths of `ReShade.ini` stays written as `,,`, as ReShade does it, in the user's
   folders and in ours; 1.1.0 made it a single comma, which ReShade reads as two folders.
+- A game set up with Engine.ini is not turned off while a process runs in its prefix; 1.1.0 put the original back, and the
+  game wrote the plugin's values again when it exited.
 - An app manifest whose appid has non-ASCII digits is skipped (1.1.0 read them as digits).
 - A `shortcuts.vdf` nested more than 900 levels deep is skipped (1.1.0 failed the library scan with RecursionError);
   a shortcut entry that is not a map is skipped (1.1.0 failed the scan).
