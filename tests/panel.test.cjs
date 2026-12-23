@@ -223,7 +223,7 @@ test('an engine-wide RenoDX mod says what it is, and why when it cannot be insta
   await settle();
   tree = h.render();
   assert.match(String(find(tree, 'ToggleField', 'Use the RenoDX mod').props.description),
-    /turns on HDR in the game's Engine\.ini \(read-only, as the RenoDX list asks\) and sets Upgrade Path to Off/);
+    /turns on HDR in the game's Engine\.ini \(read-only, as the RenoDX list asks\) and sets Upgrade Path to Off; turning the mod off puts only Engine\.ini back\. /);
   const linkOnly = { ...unity, files: [], page: 'https://github.com/clshortfuse/renodx/wiki/Mods' };
   find(tree, 'DropdownItem', 'Executable').props.onChange({ data: 'GoW.exe' });
   h.render();

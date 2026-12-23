@@ -51,6 +51,8 @@ All notable changes to DeckyReshade, newest first.
 - A Steam game with a quote or a backslash in its name is in the list, under its correct name.
 - Turning ReShade on no longer breaks a shader folder with a comma in its name in a game's `ReShade.ini`, or splits a
   line with an unusual character there or in `Engine.ini`.
+- The text of **Use the RenoDX mod** no longer says that turning the mod off resets Upgrade Path; only `Engine.ini` is
+  put back.
 
 **Settings**
 
