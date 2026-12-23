@@ -975,10 +975,16 @@ fn a_start_clears_cut_downloads_and_trusts_no_saved_link() {
         "reshade/6.8.0.part/setup.exe",
         "shaders/.a.part/package.zip",
         "renodx/a.addon64.abc.new",
+        // unpacked, and cut off while its files were moved in
+        "shaders/.b.part/files/Shaders/b.fx",
     ];
     for name in cut {
         rig.steam.file(&data.join(name), b"x");
     }
+    rig.steam.file(
+        &data.join("shaders/.b.part/unpacked.json"),
+        br#"["Shaders/b.fx"]"#,
+    );
     rig.steam.file(&data.join("renodx/a.addon64"), b"x");
     let good = "https://mqhaji.github.io/renodx/a.addon64";
     let files = json!({"64": good, "32": "https://eve.example/a.addon32"});
@@ -986,7 +992,9 @@ fn a_start_clears_cut_downloads_and_trusts_no_saved_link() {
     rig.steam
         .file(&data.join("renodx.json"), saved.to_string().as_bytes());
     rig.reshade.start();
-    assert_eq!(cut.map(|name| data.join(name).exists()), [false; 3]);
+    assert_eq!(cut.map(|name| data.join(name).exists()), [false; 4]);
+    assert!(data.join("shaders/Shaders/b.fx").exists());
+    assert_eq!(shaders::installed(&data.join("shaders")), ["b"]);
     assert!(data.join("renodx/a.addon64").exists());
     let mods = json!(rig.reshade.renodx.borrow().mods);
     assert_eq!(mods[0]["files"], json!({"64": good}));

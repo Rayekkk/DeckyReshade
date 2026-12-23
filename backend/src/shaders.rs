@@ -326,6 +326,7 @@ fn unpack_within(
             }
             std::io::Write::write_all(&mut file, &buf[..n])?;
         }
+        file.sync_all()?; // or a power cut could leave an installed effect empty
         if seen.insert(rel.clone()) {
             out.push(rel);
         }
@@ -333,8 +334,10 @@ fn unpack_within(
     Ok(out)
 }
 
-/// Unpack a downloaded package and move its files into root/Shaders and root/Textures; files only its previous version
-/// had are deleted.
+/// In a package's .part folder once it is unpacked whole: its files, for `finish`.
+const UNPACKED: &str = "unpacked.json";
+
+/// Unpack a downloaded package and move its files into place.
 fn put_in_place(root: &Path, part: &Path, archive: &Path, package: &Package) -> Result<(), Error> {
     let files = unpack(archive, &part.join("files"), package)?;
     if !files.iter().any(|f| f.to_lowercase().ends_with(".fx")) {
@@ -343,9 +346,16 @@ fn put_in_place(root: &Path, part: &Path, archive: &Path, package: &Package) -> 
             package.name
         )));
     }
+    dk::fs::write_json(&part.join(UNPACKED), &json!(files), &Default::default())?;
+    move_in(root, part, &package.id, &files)
+}
+
+/// Move a package's unpacked files into root/Shaders and root/Textures; files only its previous version had are
+/// deleted. Can be done again after it was cut off anywhere.
+fn move_in(root: &Path, part: &Path, id: &str, files: &[String]) -> Result<(), Error> {
     let mut index = load_index(root);
     let new: BTreeSet<&String> = files.iter().collect();
-    let before = index.get(&package.id).cloned().unwrap_or_default();
+    let before = index.get(id).cloned().unwrap_or_default();
     let stale: BTreeSet<String> = before.into_iter().filter(|f| !new.contains(f)).collect();
     // recorded before the files move in: an interrupted install leaves nothing removing the package would miss
     let mut all: Vec<String> = new
@@ -355,20 +365,40 @@ fn put_in_place(root: &Path, part: &Path, archive: &Path, package: &Package) -> 
         .collect();
     all.sort();
     all.dedup();
-    index.insert(package.id.clone(), all);
+    index.insert(id.to_owned(), all);
     save_index(root, &index)?;
-    for rel in &files {
-        let dst = under(root, rel);
+    for rel in files {
+        let (from, dst) = (under(&part.join("files"), rel), under(root, rel));
+        if !from.exists() && dst.exists() {
+            continue; // moved before the cut
+        }
         if let Some(parent) = dst.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::rename(under(&part.join("files"), rel), &dst)?;
+        std::fs::rename(from, &dst)?;
     }
-    let mut sorted = files.clone();
+    let mut sorted = files.to_vec();
     sorted.sort();
-    index.insert(package.id.clone(), sorted);
+    index.insert(id.to_owned(), sorted);
     drop_files(root, &stale, &index);
     save_index(root, &index)?;
+    Ok(())
+}
+
+/// The rest of an install that was cut off while its files were moved in; `part`: its folder, left from then.
+pub fn finish(part: &Path) -> Result<(), Error> {
+    let name = part.file_name().unwrap_or_default().to_string_lossy();
+    let id = name.strip_prefix('.').and_then(|n| n.strip_suffix(".part"));
+    let (Some(id), Some(root)) = (id, part.parent()) else {
+        return Ok(());
+    };
+    let unpacked = std::fs::read(part.join(UNPACKED)).unwrap_or_default();
+    // cut off before it was unpacked: nothing was moved
+    let Ok(files) = serde_json::from_slice::<Vec<String>>(&unpacked) else {
+        return Ok(());
+    };
+    move_in(root, part, id, &files)?;
+    info!("shader package {id}: the interrupted install is complete now");
     Ok(())
 }
 

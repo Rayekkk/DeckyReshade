@@ -244,6 +244,8 @@ fn an_updated_package_replaces_only_its_own_files() {
     assert!(!root.join("Shaders/kept.fxh").exists());
 
     put("a", &[("new.fx", "2"), ("kept.fx", "2")]).unwrap();
+    let unpacked = std::fs::read(part.join("unpacked.json")).unwrap();
+    assert_eq!(unpacked.iter().filter(|b| **b == b'"').count(), 4); // both files, for a start after a cut
     assert_eq!(
         state(),
         (
@@ -251,6 +253,48 @@ fn an_updated_package_replaces_only_its_own_files() {
             json!({"a": ["Shaders/kept.fx", "Shaders/new.fx"], "b": b})
         )
     );
+}
+
+/// The power went while the files of an update were moved in: before the first, between two, after the last.
+#[test]
+fn an_install_cut_off_while_its_files_move_in_is_finished() {
+    for moved in 0..=2 {
+        let dir = Scratch::new("cut-pkg");
+        let root = &dir.0;
+        for (name, data) in [("old.fx", "1"), ("a.fx", "1")] {
+            dir.file(&format!("Shaders/{name}"), data);
+        }
+        let new = ["Shaders/a.fx", "Shaders/Sub/b.fx"];
+        for rel in new {
+            dir.file(&format!(".one.part/files/{rel}"), "2");
+        }
+        let part = root.join(".one.part");
+        let index = |files: &[&str]| {
+            let index = json!({"one": files});
+            save_index(root, &super::Index::deserialize(&index).unwrap()).unwrap();
+        };
+        // cut off while it was unpacked: the package stays as it was
+        index(&["Shaders/a.fx", "Shaders/old.fx"]);
+        finish(&part).unwrap();
+        assert_eq!(std::fs::read(root.join("Shaders/a.fx")).unwrap(), b"1");
+
+        dir.file(".one.part/unpacked.json", json!(new).to_string());
+        if moved > 0 {
+            index(&["Shaders/Sub/b.fx", "Shaders/a.fx", "Shaders/old.fx"]);
+        }
+        for rel in &new[..moved] {
+            std::fs::create_dir_all(under(root, rel).parent().unwrap()).unwrap();
+            std::fs::rename(under(&part.join("files"), rel), under(root, rel)).unwrap();
+        }
+        finish(&part).unwrap();
+        for rel in new {
+            let there = std::fs::read(under(root, rel)).unwrap();
+            assert_eq!(there, b"2", "{rel}, {moved} moved before");
+        }
+        assert!(!root.join("Shaders/old.fx").exists(), "{moved}");
+        let want = json!({"one": ["Shaders/Sub/b.fx", "Shaders/a.fx"]});
+        assert_eq!(json!(load_index(root)), want, "{moved}");
+    }
 }
 
 // ---- generated files ----

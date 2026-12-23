@@ -230,7 +230,13 @@ impl Reshade {
                 let folder = entry.file_type().is_ok_and(|t| t.is_dir());
                 let _ = match () {
                     () if folder && name.ends_with(".part") => {
-                        std::fs::remove_dir_all(entry.path())
+                        match shaders::finish(&entry.path()) {
+                            Ok(()) => std::fs::remove_dir_all(entry.path()),
+                            Err(e) => {
+                                error!("{name} is left for the next start: {e}");
+                                Ok(())
+                            }
+                        }
                     }
                     () if !folder && name.ends_with(".new") => std::fs::remove_file(entry.path()),
                     () => Ok(()),
