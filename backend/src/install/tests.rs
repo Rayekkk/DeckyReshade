@@ -2204,9 +2204,16 @@ fn a_disk_that_fails_to_sync_keeps_the_game_in_the_list() {
     }
 }
 
-/// The game was installed a second time while the card with the first copy is out: the shortcut to the first one stays.
+/// The game is in another library and the card it was on is out. Moved there, it takes over the records of its shortcut;
+/// installed a second time, the shortcut to the copy on the card stays.
 #[test]
-fn a_shortcut_to_a_copy_on_a_card_that_is_out_is_kept() {
+fn a_shortcut_stays_with_the_copy_that_has_its_files() {
+    for moved in [true, false] {
+        shortcut_on_a_card(moved);
+    }
+}
+
+fn shortcut_on_a_card(moved: bool) {
     let dir = Dir::new();
     let mut manifest = dir.manifest();
     dir.write("game/dxgi.dll", ANOTHER);
@@ -2219,18 +2226,27 @@ fn a_shortcut_to_a_copy_on_a_card_that_is_out_is_kept() {
         })
         .unwrap();
     }
+    std::fs::create_dir_all(dir.at("int/common")).unwrap();
+    if moved {
+        std::fs::rename(dir.at(old), dir.at("int/common/Game")).unwrap();
+    } else {
+        std::fs::create_dir(dir.at("int/common/Game")).unwrap();
+        std::fs::write(dir.at("int/common/Game/game.exe"), "x").unwrap();
+    }
     std::fs::rename(dir.at("card"), dir.at("out")).unwrap();
-    std::fs::create_dir_all(dir.at("int/common/Game")).unwrap();
-    std::fs::write(dir.at("int/common/Game/game.exe"), "x").unwrap();
     let games = [dir.game(70, "int/common/Game")];
     let changed = follow_moved(&mut manifest, &games, &dir.0).unwrap();
-    assert_eq!(changed.len(), 1, "{changed:?}");
-    assert!(changed[0].starts_with("Game moved to"), "{changed:?}");
+    assert!(
+        changed.last().unwrap().starts_with("Game moved to"),
+        "{changed:?}"
+    );
+    assert_eq!(manifest.entries.contains_key(&71), !moved, "{changed:?}");
     std::fs::rename(dir.at("out"), dir.at("card")).unwrap();
     assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
     assert_eq!(disable(&mut manifest, 71).unwrap(), [""; 0]);
-    assert_eq!(dir.read("card/common/Game/dxgi.dll"), ANOTHER);
-    assert_eq!(dir.files(old), [COMPILER, "dxgi.dll", "game.exe"]);
+    let first = if moved { "int/common/Game" } else { old };
+    assert_eq!(dir.read(&format!("{first}/dxgi.dll")), ANOTHER);
+    assert_eq!(dir.files(first), [COMPILER, "dxgi.dll", "game.exe"]);
 }
 
 /// Engine.ini, or the whole prefix, behind a link to a drive that is out: nothing is made in its place, and the game

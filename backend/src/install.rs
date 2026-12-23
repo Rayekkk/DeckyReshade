@@ -1756,12 +1756,17 @@ pub fn follow_moved(
             continue;
         }
         // a shortcut to the program leads nowhere now; its records go to this game, unless the old folder is only out
-        // of reach and this is a second copy
+        // of reach and this is a second copy, without the shortcut's DLL
         let moved = gone(&entry);
+        let went_along = |e: &Entry| {
+            let dll = format!("{}.dll", e.api);
+            let found = dk::fs::sha256_file(&path(&dirname(&exe)).join(&dll));
+            found.is_ok_and(|found| e.wrote(&dll, &found))
+        };
         let shares = |(id, e): (&u64, &Entry)| {
             let other = !games.iter().any(|g| g.appid == *id) && *id != appid;
-            (moved && other && same_folder(&e.target_dir, &entry.target_dir))
-                .then(|| (*id, e.name.clone()))
+            let shares = other && same_folder(&e.target_dir, &entry.target_dir);
+            (shares && (moved || went_along(e))).then(|| (*id, e.name.clone()))
         };
         let shortcuts: Vec<_> = manifest.entries.iter().filter_map(shares).collect();
         for (id, name) in shortcuts {
