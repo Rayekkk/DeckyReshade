@@ -110,6 +110,24 @@ const COMPILERS: [Pinned; 2] = [
         sha256: "2ad0d4987fc4624566b190e747c9d95038443956ed816abfd1e2d389b5ec0851",
     },
 ];
+
+#[cfg(test)]
+const AUTOHDR: [Pinned; 2] = [
+    Pinned {
+        bits: 64,
+        name: "AutoHDR.addon64",
+        size: 3,
+        sha256: "51a1f05af85e342e3c849b47d387086476282d5f50dc240c19216d6edfb1eb5a",
+    },
+    Pinned {
+        bits: 32,
+        name: "AutoHDR.addon32",
+        size: 3,
+        sha256: "51a1f05af85e342e3c849b47d387086476282d5f50dc240c19216d6edfb1eb5a",
+    },
+];
+
+#[cfg(not(test))]
 const AUTOHDR: [Pinned; 2] = [
     Pinned {
         bits: 64,

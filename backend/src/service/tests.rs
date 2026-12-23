@@ -63,6 +63,8 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
         nonsteam: false,
     }];
     reshade.scanned.set(true);
+    // of the right size, but not the pinned file
+    std::fs::write(release::autohdr_path(&reshade.reshade_root(), 64), b"old").unwrap();
 
     // no network: the add-on's download, the first step past every check, stops at once
     reshade.cancel.cancel();
@@ -90,6 +92,44 @@ fn enable_game_with_autohdr_checks_installed_addon_release() {
         "{ans}"
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn autohdr_downloads_its_shader_package_only_when_it_is_missing() {
+    let (dir, reshade) = with_addon_build("ensure-hdr");
+    reshade.cancel.cancel(); // no network: every download stops at once
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let ensure = |installed: Value, listed: Option<&[(&str, &str)]>| {
+        let index = reshade.shaders_root().join("index.json");
+        std::fs::create_dir_all(reshade.shaders_root()).unwrap();
+        std::fs::write(index, installed.to_string()).unwrap();
+        let package = |&(id, name): &(&str, &str)| Package {
+            id: id.into(),
+            name: name.into(),
+            url: "https://github.com/crosire/reshade-shaders/archive/slim.zip".into(),
+            ..Default::default()
+        };
+        *reshade.packages.borrow_mut() = listed.map(|l| l.iter().map(package).collect());
+        let done = rt.block_on(reshade.ensure_autohdr());
+        done.map_err(|e| e.message().to_owned())
+    };
+    let (one, hdr) = (("one", "One"), (AUTOHDR_PACKAGE, "AdvancedAutoHDR"));
+    // there already: not even the list is loaded
+    assert_eq!(ensure(json!({AUTOHDR_PACKAGE: []}), None), Ok(()));
+    let error = ensure(json!({"one": []}), Some(&[one, hdr])).unwrap_err();
+    assert!(
+        error.starts_with("AdvancedAutoHDR could not be downloaded: cancelled"),
+        "{error}"
+    );
+    let error = ensure(json!({"one": []}), Some(&[one])).unwrap_err();
+    assert_eq!(
+        error,
+        "ReShade's package list no longer has AdvancedAutoHDR."
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
