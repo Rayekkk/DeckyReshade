@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use super::*;
-use crate::service::tests::calls::{Rig, running};
+use crate::service::tests::calls::Rig;
+use crate::tests::Running;
 
 fn take_addon_build(rig: &Rig) {
     let root = rig.reshade.reshade_root();
@@ -43,7 +44,7 @@ fn what_changed_during_a_download_stops_the_turn_on() {
     };
     check(&with_mod()).unwrap();
     // the game was started
-    let game = running("STEAM_COMPAT_DATA_PATH", &prefix);
+    let game = Running::new("sh", ("STEAM_COMPAT_DATA_PATH", prefix.to_str().unwrap()));
     refused(&with_mod(), "Close the game first");
     drop(game);
     check(&with_mod()).unwrap();

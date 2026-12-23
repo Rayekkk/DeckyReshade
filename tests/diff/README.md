@@ -94,8 +94,8 @@ Known differences from 1.1.0, not in the cases:
   a mod in `renodx.json` that cannot be read is left out, and the others stay. In `damaged`, `get_game` gives the
   fields that a mod typed into that file lacks as empty texts; 1.1.0 left them out.
 - GitHub's answer with `assets` that is not a list gives "not found" instead of an unexpected error.
-- ReShade's package list: corner cases of Python's `configparser` with Unicode white space and of `urlsplit` with
-  broken IPv6 hosts.
+- ReShade's package list: corner cases of Python's `configparser` with Unicode white space; a package whose address
+  the download would refuse (a user name, a port other than 443, a `#`) is left out of the list.
 - Downloads check TLS against Mozilla's root certificates instead of the system's.
 - An unexpected error is answered as `Unexpected error. Details are in the Decky log.`; 1.1.0 named Python's exception
   class there.

@@ -178,9 +178,7 @@ fn may_set_aside(
         )));
     }
     if reshade_version(&path(&file)).is_none() {
-        return Err(Error::refusal(format!(
-            "{dll} already exists in the game folder and is not ours (another ReShade or a mod?); leaving it alone"
-        )));
+        return Err(not_ours(dll));
     }
     if !replace {
         return Err(Error::refusal(format!(

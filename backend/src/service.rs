@@ -75,15 +75,6 @@ impl Paths {
     }
 }
 
-/// The plugin's version from its plugin.json; "0.0.0" when it cannot be read.
-fn plugin_version(plugin_dir: &Path) -> String {
-    std::fs::read(plugin_dir.join("plugin.json"))
-        .ok()
-        .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
-        .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_owned))
-        .unwrap_or_else(|| "0.0.0".into())
-}
-
 /// Whether version a is newer than version b; not when either is missing or no version.
 fn newer(a: Option<&str>, b: Option<&str>) -> bool {
     let numbers = |version: Option<&str>| version.and_then(release::version_tuple);
@@ -133,7 +124,7 @@ pub struct Reshade {
 
 impl Reshade {
     pub fn new(paths: Paths) -> Self {
-        let version = plugin_version(&paths.plugin_dir);
+        let version = dk::plugin_version(&paths.plugin_dir, env!("CARGO_PKG_VERSION"));
         let mut config = Config::new(
             REPOSITORY,
             "DeckyReshade",

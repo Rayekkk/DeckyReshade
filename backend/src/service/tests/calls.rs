@@ -3,6 +3,7 @@
 //! The panel's calls on a Steam library with one game, ReShade installed and no network.
 use super::*;
 use crate::plugin;
+use crate::tests::Running;
 use dk::steam::fake::FakeSteam;
 use games::tests::pe;
 
@@ -103,29 +104,6 @@ impl Rig {
         files.sort();
         files
     }
-}
-
-/// A process of the game: `sleep` with this in its environment, killed with the value.
-pub struct Running(std::process::Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.0.kill().unwrap();
-        self.0.wait().unwrap();
-    }
-}
-
-pub fn running(name: &str, value: &Path) -> Running {
-    let mut sleep = std::process::Command::new("sleep");
-    let game = Running(sleep.arg("60").env(name, value).spawn().unwrap());
-    // Linux shows a new process's environment only a moment after it started
-    let environ = format!("/proc/{}/environ", game.0.id());
-    let started = std::time::Instant::now();
-    while std::fs::read(&environ).unwrap().is_empty() {
-        assert!(started.elapsed().as_secs() < 10, "{environ} stays empty");
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    game
 }
 
 fn refused(answer: &Value, why: &str) {
@@ -605,7 +583,7 @@ fn an_opengl_game_gets_a_wine_setting_only_while_it_is_closed() {
         ("STEAM_COMPAT_DATA_PATH", prefix.clone()),
         ("WINEPREFIX", prefix.join("pfx")),
     ] {
-        let game = running(name, &value);
+        let game = Running::new("sh", (name, value.to_str().unwrap()));
         let answer = rig.enable("game.exe", "opengl32", false, "");
         drop(game);
         refused(&answer, "close the game first");

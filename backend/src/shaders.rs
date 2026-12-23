@@ -162,39 +162,6 @@ impl Ini {
     }
 }
 
-/// The scheme and the host of an address.
-fn urlsplit(url: &str) -> (String, Option<String>) {
-    let url: String = url
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
-        .collect();
-    let mut rest = url.as_str();
-    let mut scheme = String::new();
-    if let Some(i) = rest.find(':')
-        && i > 0
-        && rest.as_bytes()[0].is_ascii_alphabetic()
-        && rest[..i]
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    {
-        scheme = rest[..i].to_ascii_lowercase();
-        rest = &rest[i + 1..];
-    }
-    let Some(after) = rest.strip_prefix("//") else {
-        return (scheme, None);
-    };
-    let netloc = after.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = netloc.rsplit_once('@').map_or(netloc, |(_, h)| h);
-    let host = match host_port.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host_port.split(':').next().unwrap_or(""),
-    };
-    match host.is_empty() {
-        true => (scheme, None),
-        false => (scheme, Some(host.to_lowercase())),
-    }
-}
-
 /// Packages in EffectPackages.ini order.
 fn parse_list(text: &str) -> Result<Vec<Package>, Error> {
     let ini = Ini::parse(text)
@@ -203,11 +170,7 @@ fn parse_list(text: &str) -> Result<Vec<Package>, Error> {
     for section in &ini.sections {
         let get = |key: &str| ini.get(section, key);
         let (name, url) = (get("PackageName").trim(), get("DownloadUrl").trim());
-        let (scheme, host) = urlsplit(url);
-        if name.is_empty()
-            || scheme != "https"
-            || !host.is_some_and(|h| ARCHIVE_HOSTS.contains(&h.as_str()))
-        {
+        if name.is_empty() || dk::net::check_url(url, Some(ARCHIVE_HOSTS)).is_err() {
             continue;
         }
         let id = package_id(name);
