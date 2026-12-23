@@ -1057,6 +1057,36 @@ test('a cancelled question and a closed log, which unmount the panel, leave the 
   assert.ok(!button(await open(h, s), 'Remove downloaded files'), 'opened by the user: the main page');
 });
 
+test('a game left before it was read again after a menu leaves nothing for the next game', async () => {
+  const opened = async menu => {
+    const h = panel(), s = state();
+    h.running = { appid: 80 };
+    find(await open(h, s), 'Field', 'This game: Hades').props.onActivate();
+    h.render();
+    h.respond('get_game', gameInfo()); await settle();
+    const api = find(h.render(), 'DropdownItem', 'Graphics API').props;
+    if (menu) api.onMenuWillOpen(() => {});
+    h.render();
+    if (menu) {
+      h.remount();
+      h.respond('get_state', ok(s)); await settle();
+      h.render();
+    }
+    click(h.render(), '‹ ReShade');
+    find(h.render(), 'Field', 'Games').props.onActivate();
+    find(h.render(), 'Field', 'God of War').props.onActivate();
+    h.render();
+    if (menu) h.respond('get_game', gameInfo());  // the game that was left
+    await settle();
+    const before = h.writes;
+    h.respond('get_game', gameInfo()); await settle();
+    assert.ok(find(h.render(), 'DropdownItem', 'Graphics API'));
+    return h.writes - before;
+  };
+  // A dropdown that takes the focus back writes its own state too.
+  assert.equal(await opened(true), await opened(false));
+});
+
 test('choosing the update channel, whose menu unmounts the panel, leaves About open', async () => {
   const h = panel();
   find(await open(h, state()), 'Field', 'About').props.onActivate();
