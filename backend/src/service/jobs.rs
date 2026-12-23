@@ -316,7 +316,8 @@ pub fn switch_note(version: &str, done: &install::Refreshed) -> String {
     let mut notes = vec![];
     if !done.failed.is_empty() {
         notes.push(format!(
-            "ReShade {version} is in use, but these games still have the old one: {}. Turn ReShade off and on again there.",
+            "ReShade {version} is in use, but these games still have the old one: {}. Turn ReShade off and on again there, \
+             then AutoHDR or the RenoDX mod if the game used one.",
             done.failed.join(", ")
         ));
     }

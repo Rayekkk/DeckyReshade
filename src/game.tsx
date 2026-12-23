@@ -76,7 +76,7 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
     const choose = useRef<((c: Choice) => void) | null>(null);
 
     const wanted = useRef(0); // the newest load; an older one finishing late is dropped
-    // keepApi: the page comes back after a remount, with the API picked before it
+    // keepApi: the page comes back after a remount, or ReShade was turned off here, with the API picked before it
     const load = useCallback(async (exe = "", renodxName = "", keepApi = false) => {
       const ticket = ++wanted.current;
       Object.assign(draft, { exe, renodx: renodxName });
@@ -143,8 +143,10 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
       // the line to paste changes only with the API: copied when it is new to this game
       if (!why && on && state.settings.use_launch_options && (!info.enabled || info.api !== chosen))
         await copyLaunchOptions(game.name, chosen);
-      // refused: the page keeps the API and mod picked, so trying again tries the same
-      await load(exe, why ? reno : "", !!why);
+      // refused or turned off: the page keeps the API and mod picked, so the next try or turn on uses the same
+      const keep = !!why || !on;
+      if (!why && !on && effective === detected) setApi(null); // found by itself: "Auto" again
+      await load(exe, keep ? change.renodx || renodx : "", keep);
       setBusy(false);
       refresh();
     };
@@ -187,7 +189,8 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
           )}
           {other && !other.reshade && row(<div style={{ ...muted, ...warnText }}>
             {`${other.api}.dll in the game's folder was replaced by a file that is not ReShade, and DeckyReshade leaves it alone. `
-              + "To get ReShade back, turn it off here, remove that file and turn it on again."}
+              + "To get ReShade back, turn it off here, remove that file and turn it on again, then AutoHDR or the RenoDX mod "
+              + "if the game used one."}
           </div>)}
           {info.anticheat && row(<div style={errorStyle}>{ANTICHEAT_WARNING}</div>)}
           {supported && (!other || other.reshade) && row(<div style={muted}>

@@ -553,7 +553,10 @@ fn a_switch_names_the_games_it_did_not_reach() {
     };
     assert_eq!(note(&[], &[]), "");
     let failed = note(&["A (disk full)"], &[]);
-    assert!(failed.ends_with("the old one: A (disk full). Turn ReShade off and on again there."));
+    assert!(failed.ends_with(
+        "the old one: A (disk full). Turn ReShade off and on again there, then AutoHDR or the RenoDX mod if the game \
+         used one."
+    ));
     let both = note(&["A (disk full)"], &["B", "C"]);
     assert!(both.starts_with(&failed), "{both}");
     assert!(both.contains("not the plugin's: B, C. "), "{both}");

@@ -72,7 +72,9 @@ with its RenoDX status. A game's page has three parts:
 | **HDR** | **Open display settings** when HDR is off in Steam; **AutoHDR** and what its last start did; the game's **RenoDX mod** with its status, maintainer and the list's note in a frame (green working, yellow in progress, red anything else), **Use the RenoDX mod**, **Update RenoDX mod**, and **Another RenoDX mod** when the match is wrong or missing |
 | **Advanced** | **Executable** (the one running right now is marked), **Graphics API** (Auto, or DirectX 10/11/12, Direct3D 8/9, 10, 11, 12, OpenGL, or dinput8 as a last resort) and **Show ReShade log** |
 
-Changing anything while ReShade is on sets the game up again with the new choice.
+Changing anything while ReShade is on sets the game up again with the new choice. After you turn ReShade off, the page
+keeps the graphics API and the RenoDX mod you had until you close the menu, so you can turn it on again the same way;
+AutoHDR and the mod itself stay off until you turn them on.
 
 ### HDR: AutoHDR and RenoDX
 
@@ -153,7 +155,7 @@ the official store stay installed, but get no update offers while it is selected
 | "This game's Unreal Engine folders are not where DeckyReshade looks for them" | Add the Engine.ini lines from the RenoDX list by hand |
 | "…already has its own Wine setting for…" | Your own Wine setting for that DLL stays; turn on **Use launch options** instead |
 | Errors under "Last start" | **Show ReShade log** names the failing effect; **Update shaders**, or turn that effect off in ReShade |
-| Every effect fails with "unrecognized compiler target 'vs_5_1'" | The game's own shader compiler is too old for DirectX 12: turn ReShade off and on again for the game, and DeckyReshade puts a newer one in (the game's is kept) |
+| Every effect fails with "unrecognized compiler target 'vs_5_1'" | The game's own shader compiler is too old for DirectX 12: turn ReShade off and on again for the game, and DeckyReshade puts a newer one in (the game's is kept). Then turn AutoHDR or the RenoDX mod on again if the game used one |
 | "No Windows executable found" | Steam runs the native Linux version; force Proton in the game's compatibility settings |
 | "…is a ReShade that DeckyReshade did not put there" | Press **Replace with ReShade …** on the game's page; the old file is kept and comes back when you turn ReShade off there |
 | "This game uses Vulkan, which is not supported" | If the game has a DirectX mode, switch the game to it and pick it under **Graphics API** |

@@ -373,6 +373,42 @@ test('a refused change says why, also on the page', async () => {
   assert.equal(find(tree, 'Field', 'Could not complete'), undefined, 'the next action clears it');
 });
 
+test('turning ReShade off keeps the API and the mod on the page, and turns no HDR on by itself', async () => {
+  const h = panel();
+  h.running = { appid: 80 };
+  const picked = { ...mod, name: 'Picked' };
+  const last = name => h.calls.filter(c => c.name === name).at(-1).args;
+  const shown = async info => {
+    h.respond('get_game', gameInfo(info));
+    await settle();
+    return h.render();
+  };
+  const toggle = async on => {
+    find(h.render(), 'ToggleField', 'ReShade in this game').props.onChange(on);
+    await settle();
+    h.respond(on ? 'enable_game' : 'disable_game', { ok: true, kept: [] });
+    await settle();
+  };
+  const on = { api: 'd3d11', renodx: { installed: 'Picked', auto: '', mod: picked } };
+  const off = { enabled: false, api: null, renodx: { installed: '', auto: '', mod: picked } };
+  find(await open(h, state()), 'Field', 'This game: Hades').props.onActivate();
+  h.render();
+  await shown(on);
+  await toggle(false);
+  assert.deepEqual(last('get_game'), [80, 'GoW.exe', 'Picked'], 'the mod is still the one shown');
+  let tree = await shown(off);
+  assert.equal(find(tree, 'DropdownItem', 'Graphics API').props.selectedOption, 'd3d11');
+  assert.equal(find(tree, 'ToggleField', 'Use the RenoDX mod').props.checked, false);
+  await toggle(true);
+  assert.deepEqual(last('enable_game'), [80, 'GoW.exe', 'd3d11', false, '', false]);
+  // the API it was on with is the one found: "Auto" again, so another executable gets its own
+  await shown({ ...on, api: 'dxgi', autohdr: true, renodx: { installed: '', auto: '', mod: null } });
+  await toggle(false);
+  tree = await shown({ ...off, renodx: { installed: '', auto: '', mod: null } });
+  assert.equal(find(tree, 'DropdownItem', 'Graphics API').props.selectedOption, 'auto');
+  assert.equal(find(tree, 'ToggleField', 'AutoHDR').props.checked, false);
+});
+
 test('another ReShade in the game folder: said, and replaced only with its button', async () => {
   const h = panel();
   h.running = { appid: 80 };
