@@ -2045,6 +2045,14 @@ fn a_deleted_game_that_was_alone_in_its_folder_is_forgotten() {
     assert!(linked);
 }
 
+/// The folder itself counts wherever it is; above it, a mount right below / (/home, /var, here /proc) is the system's.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_mount_of_the_systems_own_is_no_mounted_drive() {
+    assert!(!may_be_mount_point(Path::new("/proc")));
+    assert!(may_be_mount_point(Path::new("/proc/self")));
+}
+
 /// Ours brought by a switch to the bytes of the ReShade that was set aside.
 #[cfg(unix)]
 fn ours_became_the_users_build() -> (Dir, Manifest) {
@@ -2424,6 +2432,51 @@ fn files_the_system_does_not_let_go_stay_on_record_until_they_are_out() {
     }
 }
 
+/// A switch that was recorded and never written, then a folder nobody can write: the DLL is still ours afterwards.
+#[test]
+#[cfg(unix)]
+fn a_dll_of_a_failed_switch_that_the_system_does_not_let_go_stays_ours() {
+    if dk::fs::is_root() {
+        return; // root writes there
+    }
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    let entry = &mut manifest.entries[&70];
+    entry.will_write(
+        "dxgi.dll",
+        &dk::fs::sha256(b"ReShade v2"),
+        Some(&dk::fs::sha256(b"ReShade v1")),
+    );
+    manifest.save().unwrap();
+    chmod(&dir.at("game"), 0o555).unwrap();
+    disable(&mut manifest, 70).unwrap_err();
+    chmod(&dir.at("game"), 0o755).unwrap();
+    assert_eq!(disable(&mut dir.manifest(), 70).unwrap(), [""; 0]);
+    dir.assert_off("off");
+}
+
+/// Only "not found" means that nothing is there.
+#[test]
+#[cfg(unix)]
+fn a_path_that_cannot_be_looked_up_is_an_error() {
+    let dir = Dir::new();
+    assert!(!there(&dir.at("game/none")).unwrap());
+    assert_eq!(digest(&dir.at("game/none")).unwrap(), None);
+    let below_a_file = dir.at("game/game.exe/none");
+    there(&below_a_file).unwrap_err();
+    digest(&below_a_file).unwrap_err();
+}
+
+/// /proc cannot put a folder on a disk (EINVAL), as some file systems of drives cannot.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_file_system_that_cannot_sync_a_folder_is_no_failure() {
+    let folder = std::fs::File::open("/proc").unwrap();
+    folder.sync_all().unwrap_err();
+    sync_folder(Path::new("/proc")).unwrap();
+}
+
 /// What cannot be read is not the user's either.
 #[test]
 #[cfg(unix)]
@@ -2545,6 +2598,28 @@ fn a_moved_game_takes_over_the_records_of_its_shortcut() {
             );
         }
     }
+}
+
+/// Two games of the library in one folder: both are followed when it moves.
+#[test]
+fn games_that_share_a_folder_move_together() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    for appid in [70, 71] {
+        dir.enable_as(&mut manifest, &dir.game(appid, "game"), |s| {
+            s.engine_ini = None;
+        })
+        .unwrap();
+    }
+    std::fs::rename(dir.at("game"), dir.at("moved")).unwrap();
+    let games = [70, 71].map(|appid| dir.game(appid, "moved"));
+    let changed = follow_moved(&mut manifest, &games, &dir.0).unwrap();
+    let to = format!("Game moved to {}", dir.text("moved"));
+    assert_eq!(changed, [to.as_str(); 2]);
+    for appid in [70, 71] {
+        assert_eq!(disable(&mut manifest, appid).unwrap(), [""; 0]);
+    }
+    assert_eq!(dir.files("moved"), [COMPILER, "game.exe"]);
 }
 
 #[test]

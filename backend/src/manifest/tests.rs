@@ -300,6 +300,25 @@ fn only_a_whole_number_counts_sessions() {
     }
 }
 
+/// What the other entry wrote is not the user's, and where the two recorded different files either can be there.
+#[test]
+fn an_entry_takes_over_the_records_of_another_one() {
+    let files = |list: &[(&str, &str)]| -> Files {
+        let owned = list.iter().map(|(n, sha)| ((*n).into(), (*sha).into()));
+        owned.collect()
+    };
+    let mut entry = Entry::new("Game", "/game");
+    entry.files = files(&[("same", "1"), ("differs", "1")]);
+    entry.theirs = vec!["new".into(), "users".into()];
+    let mut other = Entry::new("Shortcut", "/game");
+    other.files = files(&[("same", "1"), ("differs", "2"), ("new", "3")]);
+    entry.take_over(&other);
+    assert_eq!(entry.theirs, ["users"]);
+    let all = files(&[("same", "1"), ("differs", "1"), ("new", "3")]);
+    assert_eq!(entry.files, all);
+    assert_eq!(entry.replacing, files(&[("differs", "2")]));
+}
+
 /// The list that 1.0.0 and 1.1.0 made for two games (the same in both): read whole, saved back to the byte, and both
 /// games turned off from it with everything that was the user's in its place.
 #[test]

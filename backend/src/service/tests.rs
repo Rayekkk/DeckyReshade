@@ -151,6 +151,8 @@ fn a_start_updates_to_a_known_reshade_without_waiting_a_day() {
     std::fs::rename(from, root.join(release::variant(newest, true))).unwrap();
     reshade.release.borrow_mut().version = Some(newest.into());
     assert!(!due("latest", now()));
+    assert!(!due("latest", now() - CHECK_EVERY / 2.0));
+    assert!(due("latest", now() - CHECK_EVERY * 2.0));
     assert!(due("latest", 0.0));
     // nothing set up yet: the setup downloads it
     reshade.release.borrow_mut().version = None;
