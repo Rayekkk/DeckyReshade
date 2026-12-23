@@ -264,8 +264,13 @@ impl Reshade {
     pub fn start_tasks(self: &Rc<Self>) {
         let s = self.clone();
         spawn(self, async move {
-            if let Err(e) = s.scan_games(()).await {
+            if let Err(e) = s.clone().scan_games(()).await {
                 error!("startup scan: {e}");
+            }
+            // after the scan has followed the games that moved: an update skips one that is not at its old place
+            if s.update_due() {
+                s.job("Checking for a new ReShade…", true, Work::Update)
+                    .await;
             }
         });
         let (fetched_at, format) = {
@@ -278,13 +283,6 @@ impl Reshade {
                 if let Err(e) = s.refresh_renodx(()).await {
                     error!("RenoDX refresh: {e}");
                 }
-            });
-        }
-        if self.update_due() {
-            let s = self.clone();
-            spawn(self, async move {
-                s.job("Checking for a new ReShade…", true, Work::Update)
-                    .await;
             });
         }
     }

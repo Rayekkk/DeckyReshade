@@ -86,6 +86,7 @@ Known differences from 1.1.0, not in the cases:
   takes `replace` to set it aside; a version switch names the games it left alone because of it. 1.1.0 refused it like any
   other file and skipped such a game without a word.
 - `get_game` with a picked RenoDX mod that is not in the list gives the matched one; 1.1.0 gave none.
+- A start checks for a new ReShade after the library scan, so a game that moved gets it too; 1.1.0 started both at once.
 - With "latest", a start moves the games to a newer ReShade the plugin knows even when reshade.me was asked less than a day
   ago; 1.1.0 waited for the day to end. `recovered` has a fixed version because of it.
 - The message after a switch that did not reach every game also mentions AutoHDR and RenoDX, and the one about a session

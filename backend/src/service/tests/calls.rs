@@ -342,6 +342,38 @@ fn a_game_moved_since_the_scan_is_turned_off_where_it_is() {
     assert_eq!(left.len(), before.len(), "{left:?}");
 }
 
+/// A game moved while the menu was not opened, then a plugin update that brings a newer ReShade.
+#[test]
+fn an_update_at_the_start_reaches_a_game_that_moved() {
+    let rig = Rig::new("moved-update");
+    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+    let newest = release::fallback();
+    for bits in [32, 64] {
+        let dll = format!("{newest}-addon/ReShade{bits}.dll");
+        rig.steam
+            .file(&rig.reshade.reshade_root().join(dll), b"newest");
+    }
+    rig.reshade.release.borrow_mut().checked_at = Some(now());
+    let lib = rig.steam.library("lib2");
+    for part in ["common/Game", "appmanifest_10.acf"] {
+        let new = lib.join("steamapps").join(part);
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::rename(rig.steam.root.join("steamapps").join(part), new).unwrap();
+    }
+    rig.run(async {
+        rig.reshade.start_tasks();
+        let tasks = rig.reshade.tasks.take();
+        for task in tasks {
+            task.await.unwrap();
+        }
+        Ok(Value::Null)
+    });
+    assert_eq!(rig.reshade.installed().as_deref(), Some(newest));
+    assert_eq!(rig.reshade.state()["job"], json!({"task": "", "error": ""}));
+    let dll = lib.join("steamapps/common/Game/dxgi.dll");
+    assert_eq!(std::fs::read(dll).unwrap(), b"newest");
+}
+
 /// Removed from Steam with its folder left behind: still listed with its name, and turned off by its App ID.
 #[test]
 fn a_game_that_left_the_library_can_be_turned_off() {
