@@ -15,7 +15,7 @@ export const NAME = "DeckyReshade";
 export type Choice = { exe?: string; api?: string | null; renodx?: string };
 
 // Survives the QAM remounting the panel: the last state and a job error the user closed (a new error, a different
-// text, shows again). Steam shows dropdown menus and dialogs outside the QAM, and Decky 3.3.1 unmounts the panel
+// text, shows again). Steam shows dropdown menus and dialogs outside the QAM, and Decky unmounts the panel
 // while they are open: with `resume` set (keepPage) the panel comes back on `nav`, the page it showed, with `drafts`,
 // and `pick` takes a dropdown choice made meanwhile to the game page mounted after it.
 export const panel = {

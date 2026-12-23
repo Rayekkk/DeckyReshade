@@ -286,7 +286,7 @@ A release: commit, run `npm run check`, then tag the commit with the version and
 with the ZIP and its `.sha256`; I publish it after testing that ZIP on a device.
 
 Install the result through Decky's **Install Plugin from ZIP**. GitHub Actions runs the backend tests on Linux and
-Windows and checks the frontend and the built ZIP, which must not contain any DLL, EXE or add-on. Steam, Decky and
+checks the frontend and the built ZIP, which must not contain any DLL, EXE or add-on. Steam, Decky and
 the download servers are mocked in the tests; game sessions still need testing on a handheld. `tests/diff/` compares
 the backend with the Python one of 1.1.0.
 

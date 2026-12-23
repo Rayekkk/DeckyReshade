@@ -310,7 +310,7 @@ def damaged_case():
 
 def byhand_case():
     """Files edited by hand, still whole: another order and layout, keys no version writes, an App ID with a zero,
-    a switch as 1, a whole number as 1.0. Each kind of change is made once; whatever it does not touch stays."""
+    a switch as 0, a whole number as 1.0. Each kind of change is made once; whatever it does not touch stays."""
     base = BUILD / "byhand"
     home = base / "home"
     library(home)

@@ -21,7 +21,7 @@ device:
   * ReShade (ReShade32.dll, ReShade64.dll) from https://reshade.me, by crosire, under ReShade's own licence,
   * d3dcompiler_47.dll (Microsoft's HLSL compiler) from Mozilla's fxc2 repository on GitHub,
   * the AutoHDR add-on (AutoHDR.addon32/64) from EndlesslyFlowering/AutoHDR-ReShade releases on GitHub, MIT licence,
-  * RenoDX mods (renodx-*.addon32/64) from their authors' GitHub Pages or releases, as linked by the RenoDX wiki,
+  * RenoDX mods (renodx-*.addon32/64) from their authors' GitHub releases, as linked by the RenoDX wiki,
   * shader packages from their authors' GitHub repositories, as listed by ReShade's installer
     (EffectPackages.ini in crosire/reshade-shaders), each under its own licence.
 
