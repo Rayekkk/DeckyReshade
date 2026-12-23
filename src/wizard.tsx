@@ -58,13 +58,13 @@ export const Wizard: FC<{ state: State; busy: boolean; run: Run; onDone: () => v
       <PanelSection title={title(1, "ReShade build")}>
         <PanelSectionRow>
           <ActionButton onClick={() => set({ addon: true, step: 2 })}
-            description="Recommended. Needed for AutoHDR and depth add-ons (3D, SBS). ReShade itself turns this build off in online multiplayer games.">
+            description="Recommended. Needed for AutoHDR, RenoDX and depth add-ons (3D, SBS). ReShade itself turns add-ons off in online games.">
             {w.addon ? "✓ " : ""}With add-ons
           </ActionButton>
         </PanelSectionRow>
         <PanelSectionRow>
           <ActionButton onClick={() => set({ addon: false, autohdr: false, step: 2 })}
-            description="For online games. Effects work, add-ons such as AutoHDR do not.">
+            description="For online games. Effects work, add-ons such as AutoHDR and RenoDX do not.">
             {!w.addon ? "✓ " : ""}Standard
           </ActionButton>
         </PanelSectionRow>

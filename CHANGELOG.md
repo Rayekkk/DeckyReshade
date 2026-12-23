@@ -35,7 +35,8 @@ All notable changes to DeckyReshade, newest first.
 
 **ReShade version**
 
-- The text of **Add-on build** says that it is for every game and what stops working without it.
+- The text of **Add-on build** says that it is for every game and what stops working without it; the first setup names
+  RenoDX there too.
 
 **Panel**
 
