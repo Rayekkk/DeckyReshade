@@ -74,7 +74,7 @@ with its RenoDX status. A game's page has three parts:
 
 Changing anything while ReShade is on sets the game up again with the new choice. After you turn ReShade off, the page
 keeps the graphics API and the RenoDX mod you had until you close the menu, so you can turn it on again the same way;
-AutoHDR and the mod itself stay off until you turn them on.
+AutoHDR and the mod itself stay off until you turn them on. Turning on AutoHDR or a mod turns ReShade on too.
 
 ### HDR: AutoHDR and RenoDX
 

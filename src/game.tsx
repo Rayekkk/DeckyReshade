@@ -222,7 +222,7 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
                   {info.autohdr && info.log?.found && AUTOHDR_RESULT[info.log.autohdr ?? ""]}
                   <div>Turns SDR into HDR on HDR screens.{state.reshade.autohdr_ready ? "" : " Downloads the add-on first (about 150 KB)."}</div>
                 </>}
-              onChange={on => info.enabled ? apply(true, { autohdr: on }) : setInfo({ ...info, autohdr: on })} />,
+              onChange={on => apply(true, { autohdr: on })} />,
           )}
           {row(
             <Field label="RenoDX mod" description={mod ? <>

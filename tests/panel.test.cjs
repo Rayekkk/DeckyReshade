@@ -409,6 +409,30 @@ test('turning ReShade off keeps the API and the mod on the page, and turns no HD
   assert.equal(find(tree, 'ToggleField', 'AutoHDR').props.checked, false);
 });
 
+test('AutoHDR turned on while ReShade is off turns both on; refused, the page keeps what was picked', async () => {
+  const h = panel();
+  h.running = { appid: 80 };
+  const off = { enabled: false, api: null, renodx: { installed: '', auto: '', mod: null } };
+  find(await open(h, state()), 'Field', 'This game: Hades').props.onActivate();
+  h.render();
+  h.respond('get_game', gameInfo(off));
+  await settle();
+  find(h.render(), 'DropdownItem', 'Graphics API').props.onChange({ data: 'd3d11' });
+  h.render();
+  find(h.render(), 'ToggleField', 'AutoHDR').props.onChange(true);
+  await settle();
+  assert.deepEqual(h.calls.find(c => c.name === 'enable_game').args, [80, 'GoW.exe', 'd3d11', true, '', false]);
+  h.respond('enable_game', { ok: false, error: 'close the game first' });
+  await settle();
+  h.respond('get_game', gameInfo(off));
+  await settle();
+  h.render();
+  const tree = h.render();
+  assert.ok(find(tree, 'Field', 'Could not complete'));
+  assert.equal(find(tree, 'ToggleField', 'AutoHDR').props.checked, false);
+  assert.equal(find(tree, 'DropdownItem', 'Graphics API').props.selectedOption, 'd3d11');
+});
+
 test('another ReShade in the game folder: said, and replaced only with its button', async () => {
   const h = panel();
   h.running = { appid: 80 };
