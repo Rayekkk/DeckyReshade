@@ -52,8 +52,6 @@ fn write(path: &Path, saved: &impl Serialize) -> Result<(), Error> {
 pub struct Settings {
     /// ReShade's add-on build
     pub addon: bool,
-    /// whether the file said so, not the default
-    pub addon_read: bool,
     /// "latest" or one of the known versions
     pub version: String,
     /// The user puts ReShade's line into each game's launch options and the plugin leaves Wine alone.
@@ -66,7 +64,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             addon: true,
-            addon_read: false,
             version: "latest".into(),
             use_launch_options: false,
             other: Map::new(),
@@ -84,7 +81,6 @@ impl Settings {
         let known = |version: &&str| release::versions().contains(version);
         Self {
             addon: addon.as_bool().unwrap_or(default.addon),
-            addon_read: addon.is_boolean(),
             version: match version.as_str().filter(known) {
                 Some(version) => version.to_owned(),
                 None => default.version,

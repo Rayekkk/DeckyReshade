@@ -467,6 +467,49 @@ fn a_start_finishes_a_switch_that_was_cut_off() {
     }
 }
 
+/// The settings file was lost, or a switch to the add-on build cut off: some online games do not allow that build, so it
+/// comes into the games only when it is picked, also after another setting is saved.
+#[test]
+fn no_start_puts_the_add_on_build_into_games_with_the_standard_one() {
+    for saved in [None, Some(json!({"version": "6.5.1", "addon": true}))] {
+        let rig = Rig::new("standard");
+        for bits in [32, 64] {
+            let dll = rig.reshade.reshade_root();
+            let dll = dll.join(format!("6.5.1/ReShade{bits}.dll"));
+            rig.steam.file(&dll, b"standard");
+        }
+        rig.reshade.release.borrow_mut().addon = Some(false);
+        rig.reshade.save_release().unwrap();
+        if let Some(saved) = &saved {
+            let path = rig.reshade.settings_path();
+            rig.steam.file(&path, saved.to_string().as_bytes());
+        }
+        assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+        for start in 1..=2 {
+            rig.reshade.start();
+            rig.run(async {
+                rig.reshade.start_tasks();
+                for task in rig.reshade.tasks.take() {
+                    task.await.unwrap();
+                }
+                Ok(Value::Null)
+            });
+            let at = format!("{saved:?}, start {start}");
+            let state = rig.reshade.state();
+            assert_eq!(state["job"], json!({"task": "", "error": ""}), "{at}");
+            assert_eq!(state["reshade"]["addon"], false, "{at}");
+            assert_eq!(
+                state["settings"]["addon"], false,
+                "{at}: what the games have"
+            );
+            let dll = std::fs::read(rig.game.join("dxgi.dll")).unwrap();
+            assert_eq!(dll, b"standard", "{at}");
+            let answer = rig.call("set_setting", json!(["use_launch_options", start == 1]));
+            assert_eq!(answer["ok"], true, "{at}: {answer}");
+        }
+    }
+}
+
 /// Removed from Steam with its folder left behind: still listed with its name, and turned off by its App ID.
 #[test]
 fn a_game_that_left_the_library_can_be_turned_off() {

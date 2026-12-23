@@ -92,6 +92,8 @@ Known differences from 1.1.0, not in the cases:
 - With no list of games that can be read, a start does not check for a new ReShade; 1.1.0 did, and cleared the message.
 - A start finishes a switch of the build or version that was cut off after its setting was saved, and the install of a
   shader package cut off while its files were moved in; 1.1.0 left both as they were.
+- With the standard build installed, a start takes the `addon` setting as off, also when the settings file is lost or says
+  on; 1.1.0 showed the setting while the games had the standard build.
 - `enable_game` is refused when the game was turned on, off or changed while the call waited for its download; 1.1.0 put
   its own choice over the newer one.
 - The message after a switch that did not reach every game also mentions AutoHDR and RenoDX, and the one about a session

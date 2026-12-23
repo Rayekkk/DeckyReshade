@@ -243,6 +243,11 @@ impl Reshade {
                 };
             }
         }
+        // a lost settings file, or a switch to the add-on build that was cut off: some online games do not allow that
+        // build, so no start puts it into the games; the setting shows the one they have
+        if self.installed().is_some() && !self.addon_installed() {
+            self.settings.borrow_mut().addon = false;
+        }
         for name in install::finish(&mut self.manifest.borrow_mut()) {
             info!("{name}: turning ReShade on or off was cut off; it is off now");
         }
@@ -301,8 +306,7 @@ impl Reshade {
         let settings = self.settings.borrow();
         self.manifest.borrow().problem.is_empty()
             && self.installed().is_some_and(|installed| {
-                // an unreadable setting is no choice of the add-on build, which some online games do not allow
-                (settings.addon_read && settings.addon != self.addon_installed())
+                settings.addon != self.addon_installed()
                     || (settings.version != "latest" && settings.version != installed)
             })
     }
@@ -411,7 +415,6 @@ impl Reshade {
         let _lock = self.settings_lock.lock().await; // each write starts from what the one before it saved
         let mut settings = self.settings.borrow().clone();
         change(&mut settings);
-        settings.addon_read = true; // the file has it from now on
         settings.save(&self.settings_path()).map_err(|e| {
             error!("settings not saved: {e}");
             Error::refusal(format!("The settings could not be saved ({}).", e.shown()))
