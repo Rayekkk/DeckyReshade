@@ -51,6 +51,7 @@ pub const WINE_APIS: [&str; 2] = ["opengl32", "d3d10"];
 /// read of a DLL to tell whether it is a ReShade (one is about 5 MB)
 const MAX_DLL: u64 = 64 << 20;
 const CLOSE_FIRST: &str = "close the game first: Wine writes its settings back when it exits";
+pub const CLOSE_FOR_INI: &str = "Close the game first: it writes its Engine.ini when it exits.";
 
 static EXE_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9_ .+()-]+\.exe\z").unwrap());
@@ -1328,6 +1329,13 @@ fn turn_off(
         }
         forget(manifest, appid)?; // uninstalled or deleted: nothing of ours is left there
         return Ok(vec![]);
+    }
+    // refused before any change: the game would write our values back when it exits
+    if let Some(ini) = &entry.engine_ini
+        && let Some((prefix, _)) = ini.path.rsplit_once("/pfx/drive_c/")
+        && prefix_in_use(prefix)
+    {
+        return Err(Error::refusal(CLOSE_FOR_INI));
     }
     if let Some(wine) = &entry.wine {
         // first: refused or failed, nothing else is changed either

@@ -38,6 +38,8 @@ All notable changes to DeckyReshade, newest first.
   reporting success for all of them, and names the games it left alone because their ReShade file is not the plugin's.
 - Turning ReShade off for a game no longer takes its files away from another entry for the same folder, such as a
   non-Steam shortcut to the same executable; the last one turned off removes them.
+- Turning ReShade or a RenoDX mod off in a running Unreal Engine game no longer leaves the HDR values in its
+  `Engine.ini` for good: the panel asks to close the game first.
 - Two games that share an engine-wide RenoDX mod can be turned on at the same time; one of them could fail while both
   downloaded the mod.
 - A RenoDX mod that is updated while it is being copied to another game is still recognized as the plugin's when

@@ -1364,6 +1364,69 @@ fn an_engine_ini_comes_back_with_its_mode() {
     }
 }
 
+/// The game writes its Engine.ini when it exits, with the values it started with: put back meanwhile, ours would stay
+/// in it for good.
+#[test]
+#[cfg(unix)]
+fn an_engine_ini_is_put_back_only_while_the_game_is_closed() {
+    use crate::tests::Running;
+    for wine in [false, true] {
+        let dir = Dir::new();
+        let prefix = dir.text("prefix");
+        let settings =
+            "prefix/pfx/drive_c/users/steamuser/AppData/Local/Proj/Saved/Config/WindowsNoEditor";
+        std::fs::create_dir_all(dir.at(settings)).unwrap();
+        std::fs::rename(dir.at("cfg/Engine.ini"), dir.at(settings).join(ENGINE_INI)).unwrap();
+        dir.write("prefix/pfx/user.reg", NO_WINE_SETTING);
+        let game = dir.game(70, "game");
+        let with_ini = |s: &mut Setup| {
+            let path = engine_ini_path(&prefix, "Proj");
+            s.engine_ini.as_mut().unwrap().path = path;
+        };
+        let mut manifest = dir.manifest();
+        let setup = Setup {
+            prefix: if wine { &prefix } else { "" },
+            ..dir.setup(&game, with_ini)
+        };
+        enable(&mut manifest, &setup).unwrap();
+        let ini = format!("{settings}/{ENGINE_INI}");
+        let now = || {
+            let texts =
+                [&ini, "prefix/pfx/user.reg", "settings/manifest.json"].map(|f| dir.read(f));
+            (dir.files("game"), dir.files(settings), texts)
+        };
+        let on = now();
+        assert!(on.2[0].contains("r.HDR=1"));
+
+        let running = Running::new("sh", ("STEAM_COMPAT_DATA_PATH", &prefix));
+        let e = disable(&mut manifest, 70).unwrap_err();
+        assert_eq!(e.message(), CLOSE_FOR_INI);
+        let without = dir.setup(&game, |s| {
+            (s.engine_ini, s.choices) = (None, choices(false))
+        });
+        let e = set_up_again(&mut manifest, &without, &dir.at("src/dxgi.dll")).unwrap_err();
+        assert_eq!(e.message(), CLOSE_FOR_INI);
+        assert!(manifest.entries[&70].enabled_at.is_some());
+        assert_eq!(now(), on, "refused before any change");
+
+        // cut off earlier: a start while the game runs leaves the game in the list, for the next one
+        let mut entry = manifest.entries[&70].clone();
+        entry.enabled_at = None;
+        manifest.record(70, &mut entry).unwrap();
+        let cut = now();
+        assert_eq!(finish(&mut dir.manifest()), [""; 0]);
+        assert_eq!(now(), cut);
+        drop(running);
+        let mut next = dir.manifest();
+        assert_eq!(finish(&mut next), ["Game"]);
+        assert!(next.entries.is_empty());
+        assert_eq!(dir.read(&ini), "[Core]\r\na=1\r\n");
+        assert_eq!(dir.files(settings), [ENGINE_INI]);
+        assert_eq!(dir.files("game"), [COMPILER, "game.exe"]);
+        assert_eq!(dir.read("prefix/pfx/user.reg"), NO_WINE_SETTING);
+    }
+}
+
 #[test]
 fn an_engine_ini_that_cannot_be_changed_safely_stops_the_turn_on() {
     let dir = Dir::new();

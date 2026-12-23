@@ -6,9 +6,7 @@
 
 use super::*;
 use crate::games::Candidate;
-use crate::install::{EngineIni, IniValues, Setup};
-
-const CLOSE_FOR_INI: &str = "Close the game first: it writes its Engine.ini when it exits.";
+use crate::install::{CLOSE_FOR_INI, EngineIni, IniValues, Setup};
 
 /// What the panel asks for, after every check that needs no lock.
 struct Wanted {
