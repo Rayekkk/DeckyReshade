@@ -57,25 +57,26 @@ before you uninstall it.
 | Requirement | Details |
 |---|---|
 | **Device** | A SteamOS handheld. Tested on the **Legion Go 2** and **Legion Go S** |
-| **System** | SteamOS in Gaming Mode, tested on 3.9.5 |
+| **System** | SteamOS in Gaming Mode, tested on 3.9.5 and 3.9.10 |
 | **Plugin loader** | [Decky Loader](https://decky.xyz) |
 | **Games** | Windows games run through Proton. Native Linux and [Vulkan games](docs/GUIDE.md#what-works-and-what-does-not) do not work |
 | **HDR** | For AutoHDR and RenoDX: an HDR screen, with HDR turned on in Steam's display settings |
 
-Not checked yet: DirectX 8, 9 and 10 games, non-Steam games, and how AutoHDR looks (I only confirmed in the logs that it turns HDR on).
+Not checked yet: DirectX 8 and 10 games, non-Steam games, and how AutoHDR looks (I only confirmed in the logs that it turns HDR on).
 
 ## Compatibility
 
-| Feature | DirectX 12 | DirectX 11 | DirectX 10 | DirectX 8, 9 | OpenGL | Vulkan |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| ReShade | ✅ | ✅ | ⚠️ ¹ | ⚠️ | ✅ ¹ | ❌ ² |
-| AutoHDR | ⚠️ | ✅ ³ | ⚠️ | ❌ | ❌ | ❌ |
+| Feature | DirectX 12 | DirectX 11 | DirectX 10 | DirectX 9 | DirectX 8 | OpenGL | Vulkan |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| ReShade | ✅ | ✅ | ⚠️ ¹ | ✅ ⁴ | ⚠️ | ✅ ¹ | ❌ ² |
+| AutoHDR | ⚠️ | ✅ ³ | ⚠️ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ supported · ⚠️ beta, not tested there · ➖ not needed there · ❌ not supported yet
 
 ¹ Gets a Wine setting in the game's prefix instead of launch options; start the game once first.
 ² Native Vulkan games and Vulkan modes. DirectX games work, even though Proton runs them on Vulkan.
 ³ Confirmed in the logs that it turns HDR on; the picture has not been judged by eye yet.
+⁴ Confirmed in the logs of one game: ReShade starts and its shaders compile.
 RenoDX is not in the table: it depends on the mod, not the API, so any game with a mod in the RenoDX list can use it.
 
 Every condition, model and check: [Compatibility in the guide](docs/GUIDE.md#what-works-and-what-does-not).
