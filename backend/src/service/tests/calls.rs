@@ -490,13 +490,13 @@ fn the_panel_is_told_which_games_a_switch_left_out() {
     rig.disable();
     std::fs::remove_file(&dll).unwrap();
     rig.enable("game.exe", "dxgi", false, "");
-    offer("6.4.1");
+    offer("6.9.0");
     *rig.reshade.note.borrow_mut() = "said before".into();
     rig.run(async {
-        rig.reshade.switch_build("6.4.1", false).await?;
+        rig.reshade.switch_build("6.9.0", false).await?;
         Ok(Value::Null)
     });
-    assert_eq!(std::fs::read(&dll).unwrap(), b"6.4.1");
+    assert_eq!(std::fs::read(&dll).unwrap(), b"6.9.0");
     assert_eq!(*rig.reshade.note.borrow(), "said before");
 }
 
@@ -685,6 +685,28 @@ fn a_switch_that_cannot_download_puts_the_setting_back() {
     assert_eq!(rig.files(), before);
     rig.reshade.unload();
     refused(&version("6.4.1"), "stopping");
+}
+
+#[test]
+fn the_first_setup_downloads_the_default_and_the_required_packages() {
+    let rig = Rig::new("first-setup");
+    std::fs::create_dir_all(rig.reshade.shaders_root()).unwrap();
+    for (default, required) in [(true, false), (false, true), (false, false)] {
+        *rig.reshade.packages.borrow_mut() = Some(vec![Package {
+            id: "one".into(),
+            name: "One".into(),
+            url: "https://github.com/crosire/reshade-shaders/archive/slim.zip".into(),
+            default,
+            required,
+            ..Default::default()
+        }]);
+        let answer = rig.call("setup", json!([true, "6.5.1", false]));
+        if default || required {
+            refused(&answer, "One could not be downloaded: cancelled");
+        } else {
+            assert_eq!(answer["ok"], true, "{answer}");
+        }
+    }
 }
 
 #[test]
