@@ -1576,6 +1576,24 @@ fn only_the_files_the_other_entry_uses_become_its_own() {
 }
 
 #[test]
+fn a_wine_setting_that_cannot_be_made_names_the_page_of_the_other_way() {
+    let dir = Scratch::new("registry-refused");
+    let own = format!(
+        "WINE\n\n{} 1\n\"opengl32\"=\"builtin\"\n",
+        section("game.exe")
+    );
+    dir.file("pfx/user.reg", &own);
+    for exe in ["game.exe", "bad\"name.exe"] {
+        let refused = set_dll_override(&s(&dir.0), exe, "opengl32", || Ok(())).unwrap_err();
+        let why = refused.message();
+        assert!(
+            why.ends_with("urn on \"Use launch options\" (ReShade version page) instead"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn a_wine_setting_at_the_edge_of_the_file_is_taken_back_alone() {
     let dir = Scratch::new("registry-edges");
     let prefix = s(&dir.0);

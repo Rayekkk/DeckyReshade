@@ -542,7 +542,13 @@ fn a_refused_turn_on_says_why_and_touches_nothing() {
     for (exe, api, hdr, renodx, why) in [
         (game, "vulkan", false, "", "Vulkan games are not supported"),
         (game, "d3d9", true, "", "AutoHDR needs the add-on build"),
-        (game, "dxgi", false, "Gone", "no longer in the list"),
+        (
+            game,
+            "dxgi",
+            false,
+            "Gone",
+            "no longer in the list; refresh it (ReShade version page)",
+        ),
         (game, "dxgi", true, "Link only", "not both"),
         (game, "dxgi", false, "Link only", "no direct download"),
         (
@@ -579,7 +585,7 @@ fn a_refused_turn_on_says_why_and_touches_nothing() {
     );
     refused(
         &rig.enable(game, "dxgi", false, "Link only"),
-        "RenoDX needs the add-on build",
+        "RenoDX needs the add-on build (ReShade version page)",
     );
     std::fs::remove_dir_all(root.join("6.5.1")).unwrap();
     refused(&rig.enable(game, "dxgi", false, ""), "Set up ReShade first");
@@ -634,7 +640,10 @@ fn reshade_missing_twice_in_a_row_is_worth_a_warning() {
         warning.contains("did not start in Game twice in a row"),
         "{warning}"
     );
-    assert!(warning.contains("Use launch options"), "{warning}");
+    assert!(
+        warning.contains("\"Use launch options\" (ReShade version page)"),
+        "{warning}"
+    );
     // an end without a start (the plugin was restarted meanwhile) proves nothing
     let ended = rig.call("session_ended", json!([10]));
     assert_eq!(

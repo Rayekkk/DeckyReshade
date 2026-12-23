@@ -187,10 +187,12 @@ impl Reshade {
         if !renodx.is_empty() {
             wanted_mod = self.renodx.borrow().find(&renodx).cloned();
             if wanted_mod.is_none() {
-                return refuse("That RenoDX mod is no longer in the list; refresh it in Settings.");
+                return refuse(
+                    "That RenoDX mod is no longer in the list; refresh it (ReShade version page).",
+                );
             }
             if !addon {
-                return refuse("RenoDX needs the add-on build (Settings).");
+                return refuse("RenoDX needs the add-on build (ReShade version page).");
             }
             if autohdr {
                 return refuse("Use RenoDX or AutoHDR, not both: together they tone-map twice.");
@@ -441,8 +443,8 @@ fn missed_warning(name: &str, use_launch_options: bool) -> String {
     let how = match use_launch_options {
         true => "or check that its launch options still have the line DeckyReshade gives",
         false => {
-            "or turn on \"Use launch options\" in Settings and paste the line it gives into the game's launch \
-             options"
+            "or turn on \"Use launch options\" (ReShade version page) and paste the line it gives into the game's \
+             launch options"
         }
     };
     format!(

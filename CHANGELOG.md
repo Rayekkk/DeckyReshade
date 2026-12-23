@@ -60,6 +60,7 @@ All notable changes to DeckyReshade, newest first.
 
 **Plugin**
 
+- Messages no longer point to a "Settings" page the panel does not have; they name the **ReShade version** page.
 - A Steam client without the game start and end event no longer stops the plugin from loading.
 - The Shaders page says why the package list could not be loaded and offers **Try again**, instead of showing a spinner
   forever.

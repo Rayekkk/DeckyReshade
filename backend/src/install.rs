@@ -244,8 +244,8 @@ fn sm51(path: &Path) -> Result<bool, Error> {
     Ok(data.windows(6).any(|w| w == b"vs_5_1"))
 }
 
-/// What the user pastes into a game's launch options when they manage them (Settings → Use launch options). n,b also
-/// for the compiler: when our DLL is gone but the option stays, Wine falls back to its own.
+/// What the user pastes into a game's launch options when they manage them (ReShade version page → Use launch options).
+/// n,b also for the compiler: when our DLL is gone but the option stays, Wine falls back to its own.
 pub fn launch_options(api: &str) -> String {
     format!("WINEDLLOVERRIDES=\"d3dcompiler_47=n,b;{api}=n,b\" %command%")
 }
@@ -360,7 +360,7 @@ fn set_dll_override(
         // Wine would escape other characters in the key
         return Err(Error::refusal(format!(
             "the executable's name ({}) is not one the plugin can set Wine up for; turn on \"Use launch \
-             options\" in Settings instead",
+             options\" (ReShade version page) instead",
             paths::shown(exe)
         )));
     }
@@ -386,7 +386,7 @@ fn set_dll_override(
             if current.is_some() {
                 return Err(Error::refusal(format!(
                     "this game already has its own Wine setting for {dll}; leaving it alone. Turn on \"Use launch \
-                     options\" in Settings instead"
+                     options\" (ReShade version page) instead"
                 )));
             }
             lines.insert(end, value);
