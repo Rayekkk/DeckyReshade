@@ -435,7 +435,9 @@ fn mod_view(found: &Mod, bits: u32) -> Value {
 
 fn hdr_warning(name: &str, autohdr: &str) -> String {
     match autohdr {
-        "no_hdr" => format!("{name} ran without HDR: turn on HDR in Steam's display settings."),
+        "no_hdr" => format!(
+            "{name} ran without HDR: HDR is off in Steam's display settings, or this screen has no HDR."
+        ),
         _ => format!(
             "AutoHDR could not switch {name} to HDR: the add-on does not work with every game. Turn AutoHDR \
              off for it, or use a RenoDX mod if the game has one."

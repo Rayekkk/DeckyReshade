@@ -167,6 +167,7 @@ the official store stay installed, but get no update offers while it is selected
 | "The game's Wine prefix is not available", "Engine.ini: its link leads nowhere" | They are on a card or drive that is out; put it back and try again. If what the link leads to is gone for good, delete the dead link in Desktop Mode and turn ReShade off once more |
 | "ReShade is not fully turned off (…)" | The system did not let the named files be changed, for example on an SD card that turned read-only; when they can be changed again, turn ReShade off once more, or restart Decky |
 | Washed-out or too bright HDR | Turn on HDR in Steam's display settings, and use AutoHDR or RenoDX, not both |
+| "… ran without HDR" | Turn on HDR in Steam's display settings; a screen without HDR cannot show AutoHDR or RenoDX |
 | "AutoHDR could not switch … to HDR" | The AutoHDR add-on does not work with this game; turn AutoHDR off for it, or use a RenoDX mod if there is one |
 | "Could not check for a new ReShade" | reshade.me is unreachable; games keep their ReShade, it checks again at the first start of Decky a day later, or at once with **Check for a new ReShade now** |
 

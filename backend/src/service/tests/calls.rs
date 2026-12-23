@@ -741,7 +741,10 @@ fn reshade_missing_twice_in_a_row_is_worth_a_warning() {
 #[test]
 fn autohdr_left_in_sdr_is_said_once() {
     for (line, why) in [
-        ("[AutoHDR] no HDR support", "ran without HDR"),
+        (
+            "[AutoHDR] no HDR support",
+            "ran without HDR: HDR is off in Steam's display settings, or this screen has no HDR.",
+        ),
         ("[AutoHDR] anything else", "could not switch Game to HDR"),
     ] {
         let rig = Rig::new("hdr-session");

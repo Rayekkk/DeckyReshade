@@ -19,6 +19,7 @@ All notable changes to DeckyReshade, newest first.
   effects on.
 - **Games:** after ReShade is turned off, the game's page keeps the graphics API and the RenoDX mod picked until the menu
   is closed. The advice to turn ReShade off and on again now also mentions AutoHDR and RenoDX, which stay off after it.
+- **HDR:** the messages about HDR that is off also name a screen without HDR as a possible reason.
 - **AutoHDR:** the game's page says when to turn the AdvancedAutoHDR effect on or off by hand in a preset of your own.
 - **AutoHDR:** turning it on in a game without ReShade turns ReShade on too, as the RenoDX switch does.
 - **Games:** **Turn off ReShade in all games** asks first and says what is forgotten and what stays.

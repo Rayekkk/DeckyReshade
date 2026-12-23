@@ -197,6 +197,7 @@ test('HDR: HDR off in Steam is said with a way there, and AutoHDR tells what the
   await settle();
   tree = h.render();
   assert.ok(button(tree, 'Open display settings'));
+  assert.ok(findText(tree, 'On a screen with HDR, turn it on'));
   assert.ok(findText(tree, 'does not work with every game'));
   // HDR on in Steam: no warning row
   const on = panel({ settingsStore: { m_ClientSettings: { gamescope_hdr_enabled: true } } });
@@ -209,6 +210,14 @@ test('HDR: HDR off in Steam is said with a way there, and AutoHDR tells what the
   tree = on.render();
   assert.equal(button(tree, 'Open display settings'), undefined);
   assert.ok(findText(tree, 'The last start was in HDR.'));
+  // the add-on reports the same for a screen without HDR and for HDR that is off
+  tree = await open(on, state());
+  find(tree, 'Field', 'This game: Hades').props.onActivate();
+  on.render();
+  on.respond('get_game', gameInfo({ autohdr: true, renodx: { installed: '', auto: '', mod: null }, log: { ...log, autohdr: 'no_hdr' } }));
+  await settle();
+  tree = on.render();
+  assert.ok(findText(tree, 'or this screen has no HDR.'));
   // a preset of the user's is left alone: what to switch in it is said for each kind of HDR
   assert.ok(findText(tree, 'already had its own ReShade preset, turn on the AdvancedAutoHDR effect'));
   assert.equal(findText(tree, 'turn it off there'), undefined);

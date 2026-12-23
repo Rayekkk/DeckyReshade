@@ -37,7 +37,7 @@ const LastRun: FC<{ log?: LogSummary; enabled: boolean }> = ({ log, enabled }) =
 const AUTOHDR_RESULT: Record<string, ReactNode> = {
   on: <div style={okText}>The last start was in HDR.</div>,
   off: <div style={warnText}>The last start stayed in SDR: the AutoHDR add-on does not work with every game.</div>,
-  no_hdr: <div style={warnText}>The last start stayed in SDR: HDR is off in Steam's display settings.</div>,
+  no_hdr: <div style={warnText}>The last start stayed in SDR: HDR is off in Steam's display settings, or this screen has no HDR.</div>,
 };
 
 // Steam's own HDR switch (Settings → Display); undefined when this Steam does not say.
@@ -209,7 +209,7 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
         <PanelSection title="HDR">
           {steamHdr() === false && row(
             <ActionButton onClick={() => { Navigation.Navigate("/settings/display"); Navigation.CloseSideMenus(); }}
-              description={<span style={warnText}>HDR is off in Steam's display settings; AutoHDR and RenoDX need it on.</span>}>
+              description={<span style={warnText}>HDR is off in Steam. On a screen with HDR, turn it on for AutoHDR and RenoDX.</span>}>
               Open display settings
             </ActionButton>,
           )}
