@@ -57,6 +57,8 @@ All notable changes to DeckyReshade, newest first.
   the game from the list and calls the plugin's files yours: the message says what is left, and the next try finishes it.
 - Taking the SD card out right after turning ReShade off could leave the plugin's files in the game for good.
 - A game whose program folder was deleted can be turned off.
+- A game with ReShade that is not in the library, because its SD card is out or it was removed from Steam, has its own
+  page: it says so and can turn ReShade off there. Before, only turning ReShade off in all games could do that.
 - An `Engine.ini` that is a link stays a link.
 - Turning ReShade off in a game moved since the library was scanned takes the files out of its new folder.
 - Turning ReShade off while the game's Wine prefix is on a card or drive that is out no longer leaves the plugin's settings

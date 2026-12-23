@@ -166,6 +166,8 @@ the official store stay installed, but get no update offers while it is selected
 | "…already exists in the game folder and is not ours" | A mod uses the same file name; the plugin leaves it alone |
 | "…set aside earlier in the game folder, is another file…" | Two different files of yours have been in ReShade's place: in Desktop Mode, move or delete the one you do not need (`dxgi.dll` or `dxgi.dll.deckyreshade-backup`), then try again |
 | "Not updated to ReShade …, because their ReShade file is not the plugin's" | The DLL was there before you turned ReShade on, or something replaced it since; the game's page says what it is and what to do |
+| "Not in the library now" on a game's page | Its SD card or drive is out, or the game was removed from Steam and its folder stayed. Put the card or drive back, or press **Turn off ReShade** there; that needs the game's folder |
+| "The game's settings folder is not available" | It is on a card or drive that is out; put it back and turn the RenoDX mod on again |
 | "The game's folder is not available" | Its SD card or drive is out; put it back and try again. If you deleted the game, make its empty folder again and turn ReShade off |
 | "The game's Wine prefix is not available", "Engine.ini: its link leads nowhere" | They are on a card or drive that is out; put it back and try again. If what the link leads to is gone for good, delete the dead link in Desktop Mode and turn ReShade off once more |
 | "ReShade is not fully turned off (…)" | The system did not let the named files be changed, for example on an SD card that turned read-only; when they can be changed again, turn ReShade off once more, or restart Decky |

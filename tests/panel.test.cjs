@@ -783,6 +783,45 @@ test('turning ReShade off in all games asks first, goes on past a refusal and sa
   assert.ok(!button(tree, 'Turn off ReShade in all games').props.disabled, 'done');
 });
 
+test('a game set up that is not in the library now has its name, the reason and a way to turn it off', async () => {
+  const h = panel();
+  const card = { ...state().enabled[0], appid: 90, name: 'On a card' };
+  const s = over => state({ enabled: [card], ...over });
+  let tree = await open(h, s());
+  find(tree, 'Field', 'Games').props.onActivate();
+  find(h.render(), 'Field', 'On a card').props.onActivate();
+  tree = h.render();
+  assert.ok(all(tree).some(n => n.type === 'PanelSection' && n.props.title === 'On a card'));
+  assert.match(find(tree, 'Field', 'Not in the library now').props.description, /SD card or drive is out, or the game was removed/);
+  click(tree, 'Turn off ReShade');
+  assert.ok(button(h.render(), 'Turn off ReShade').props.disabled, 'not twice');
+  await settle();
+  h.respond('disable_game', { ok: false, error: "the game's folder is not available" });
+  await settle();
+  h.respond('get_state', ok(s()));
+  await settle();
+  tree = h.render();
+  assert.ok(find(tree, 'Field', 'Could not complete'), 'the reason, on the page');
+  click(tree, 'Turn off ReShade');
+  await settle();
+  h.respond('disable_game', { ok: true, kept: [] });
+  await settle();
+  h.respond('get_state', ok(s({ enabled: [] })));
+  await settle();
+  tree = h.render();
+  assert.deepEqual(h.calls.filter(c => c.name === 'disable_game').map(c => c.args), [[90], [90]]);
+  assert.equal(button(tree, 'Turn off ReShade'), undefined);
+  assert.ok(find(tree, 'Field', 'Game not found'));
+  // before the first scan ends, nothing says that the game is gone
+  tree = await open(h, s({ scanned: false }));
+  find(tree, 'Field', 'Games').props.onActivate();
+  find(h.render(), 'Field', 'On a card').props.onActivate();
+  tree = h.render();
+  assert.equal(find(tree, 'Field', 'Not in the library now'), undefined);
+  assert.ok(find(tree, 'Field', 'Scanning your library…'));
+  assert.ok(button(tree, 'Turn off ReShade'));
+});
+
 test('a log or report that fails says so, a saved report says where it is', async () => {
   const h = panel();
   let tree = await open(h, state());

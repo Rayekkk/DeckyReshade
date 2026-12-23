@@ -342,6 +342,22 @@ fn a_game_moved_since_the_scan_is_turned_off_where_it_is() {
     assert_eq!(left.len(), before.len(), "{left:?}");
 }
 
+/// Removed from Steam with its folder left behind: still listed with its name, and turned off by its App ID.
+#[test]
+fn a_game_that_left_the_library_can_be_turned_off() {
+    let rig = Rig::new("left-library");
+    let before = rig.files().len();
+    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+    std::fs::remove_file(rig.steam.root.join("steamapps/appmanifest_10.acf")).unwrap();
+    let state = rig.call("scan_games", json!([]))["state"].clone();
+    assert_eq!(state["games"], json!([]));
+    assert_eq!(state["enabled"][0]["name"], "Game");
+    assert_eq!(rig.disable(), json!({"ok": true, "kept": []}));
+    let mut left = rig.files();
+    left.retain(|(name, _)| name != install::INI);
+    assert_eq!(left.len(), before, "{left:?}");
+}
+
 #[test]
 fn turning_off_names_the_file_the_user_changed() {
     let rig = Rig::new("kept");

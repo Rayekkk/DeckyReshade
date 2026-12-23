@@ -194,14 +194,33 @@ const Content: FC = () => {
 
   if (page === "game" && gameId !== null) {
     const game = state.games.find(g => g.appid === gameId);
+    const gone = enabled(gameId); // used when the library does not have the game
     const up = () => goBack(gameFromList ? "games" : null);
+    const turnOff = async () => {
+      setBusy(true);
+      setFailure("");
+      setFailure(await applyGame(gameId, gone?.name ?? "", false));
+      await refresh();
+      setBusy(false);
+    };
     return (
       <PageShell onBack={up}>
-        <PageHeader title={game?.name ?? "Game"} back={gameFromList ? "Games" : "ReShade"} onBack={up} focus={visible} />
+        <PageHeader title={game?.name ?? gone?.name ?? "Game"} back={gameFromList ? "Games" : "ReShade"} onBack={up} focus={visible} />
         {status}
         {game ? <GamePage key={game.appid} game={game} state={state} working={working} setBusy={setBusy} refresh={refresh}
           fail={setFailure} />
-          : <PanelSection>{infoRow("Game not found", "This game is not in the library any more.")}</PanelSection>}
+          : <PanelSection>
+            {!state.scanned ? infoRow("Scanning your library…", "Its page opens when the game is found.")
+              : gone ? infoRow("Not in the library now", "The game's SD card or drive is out, or the game was removed from "
+                + "Steam. With the card or drive back in, the game is here again the next time you open this menu.")
+              : infoRow("Game not found", "ReShade is off, and this game is not in the library any more.")}
+            {gone && <PanelSectionRow>
+              <ActionButton disabled={working} onClick={turnOff}
+                description="Works while the game's folder can be reached. Your ReShade settings, presets and logs stay in it.">
+                Turn off ReShade
+              </ActionButton>
+            </PanelSectionRow>}
+          </PanelSection>}
       </PageShell>
     );
   }
