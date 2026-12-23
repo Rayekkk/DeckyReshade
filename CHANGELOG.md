@@ -19,6 +19,7 @@ All notable changes to DeckyReshade, newest first.
   effects on.
 - **Games:** after ReShade is turned off, the game's page keeps the graphics API and the RenoDX mod picked until the menu
   is closed. The advice to turn ReShade off and on again now also mentions AutoHDR and RenoDX, which stay off after it.
+- **Games:** **Turn off ReShade in all games** asks first and says what is forgotten and what stays.
 - **Games:** the switch of a Vulkan game says why it cannot be turned on.
 - **Panel:** the message of an unexpected error no longer names an internal error type.
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.

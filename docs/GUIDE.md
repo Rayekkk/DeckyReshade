@@ -186,7 +186,7 @@ newer full release is out.
 
 ### Uninstalling
 
-Open **Games** and press **Turn off ReShade in all games** first: Decky handles a plugin update as uninstall plus
+Open **Games**, press **Turn off ReShade in all games** and confirm first: Decky handles a plugin update as uninstall plus
 install, so the plugin never removes anything from games on its own. Then **Troubleshooting → Remove downloaded
 files** deletes ReShade, add-ons and shaders. To clean a game by hand:
 

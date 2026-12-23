@@ -707,13 +707,24 @@ test('a newer ReShade without known checksums is announced, never offered', asyn
   assert.ok(button(h.render(), 'Update to ReShade 6.8.0'), 'the newest version with known checksums');
 });
 
-test('turning ReShade off in all games goes on past a refusal and says how many are done', async () => {
+test('turning ReShade off in all games asks first, goes on past a refusal and says how many are done', async () => {
   const h = panel();
   const hades = { ...state().enabled[0], appid: 80, name: 'Hades', renodx: '' };
   let tree = await open(h, state({ enabled: [state().enabled[0], hades] }));
   find(tree, 'Field', 'Games').props.onActivate();
   click(h.render(), 'Turn off ReShade in all games');
-  assert.ok(button(h.render(), 'Turn off ReShade in all games').props.disabled, 'not twice');
+  const dialog = h.modals[0].props;
+  assert.equal(dialog.strTitle, 'Turn off ReShade in 2 games?');
+  assert.match(dialog.strDescription, /AutoHDR and RenoDX mod choices are forgotten.*presets stay/);
+  assert.equal(dialog.strOKButtonText, 'Turn off');
+  assert.equal(h.calls.filter(c => c.name === 'disable_game').length, 0, 'nothing before the answer');
+  h.unmount();  // Decky unmounts the panel while Steam shows the dialog
+  dialog.onOK();
+  assert.equal(h.calls.filter(c => c.name === 'disable_game').length, 1, 'does not wait for the panel');
+  h.remount();
+  h.respond('get_state', ok(state({ enabled: [state().enabled[0], hades] })));
+  await settle();
+  assert.ok(button(h.render(), 'Turn off ReShade in all games').props.disabled, 'on the same page, not twice');
   h.respond('disable_game', { ok: false, error: 'close the game first' });
   await settle();
   h.respond('disable_game', { ok: true, kept: [] });
@@ -721,6 +732,11 @@ test('turning ReShade off in all games goes on past a refusal and says how many 
   assert.deepEqual(h.calls.filter(c => c.name === 'disable_game').map(c => c.args), [[70], [80]]);
   assert.ok(h.toasts.some(t => /close the game first/.test(t.body)), 'the refusal');
   assert.match(h.toasts.at(-1).body, /^1 of 2 games /);
+  h.respond('get_state', ok(state({ enabled: [hades] })));
+  await settle();
+  tree = h.render();
+  assert.ok(findText(find(tree, 'Field', 'God of War').props.description, 'ReShade off'), 'the list is up to date');
+  assert.ok(!button(tree, 'Turn off ReShade in all games').props.disabled, 'done');
 });
 
 test('a log or report that fails says so, a saved report says where it is', async () => {

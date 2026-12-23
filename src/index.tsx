@@ -15,8 +15,8 @@ import { GamePage } from "./game";
 import { ReshadePage, ShadersPage, TroubleshootingPage } from "./pages";
 import { settle } from "@rayek/deckykit/frontend/result";
 import { onAppLifetime, runningApp } from "@rayek/deckykit/frontend/steamInternals";
-import { applyGame, errorStyle, ICONS, muted, NAME, panel, takeResume, warnText } from "./shared";
-import { ActionButton, infoRow, notify, PageHeader, PageShell, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { applyGame, errorStyle, ICONS, keepPage, muted, NAME, panel, runLater, takeResume, warnText } from "./shared";
+import { ActionButton, confirmAction, infoRow, notify, PageHeader, PageShell, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { inWizard, Run, Wizard } from "./wizard";
 
 type Page = "games" | "game" | "shaders" | "reshade" | "troubleshooting" | "about";
@@ -110,15 +110,19 @@ const Content: FC = () => {
   };
   const focus = (id: string) => visible && back === id;
 
-  const turnOffAll = async () => {
-    setBusy(true);
-    setFailure("");
-    let ok = 0;
+  // The dialog unmounts the panel: the work starts at once, and the panel mounted after it, on the same page, waits for it.
+  const turnOffAll = () => {
     const games = state?.enabled ?? [];
-    for (const g of games) if (!await applyGame(g.appid, g.name, false)) ok++;
-    notify(NAME, `${ok} of ${plural(games.length, "game")} restored to how they were.`);
-    setBusy(false);
-    refresh();
+    const work = async () => {
+      let ok = 0;
+      for (const g of games) if (!await applyGame(g.appid, g.name, false)) ok++;
+      notify(NAME, `${ok} of ${plural(games.length, "game")} restored to how they were.`);
+      return settle(getState());
+    };
+    keepPage();
+    confirmAction(`Turn off ReShade in ${plural(games.length, "game")}?`,
+      "Each game's graphics API, AutoHDR and RenoDX mod choices are forgotten. Your ReShade settings and presets stay in the game folders.",
+      "Turn off", () => { const done = work(); runLater(() => done); }, { destructive: true });
   };
 
   if (!state) return <>
