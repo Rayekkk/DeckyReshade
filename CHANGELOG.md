@@ -2,10 +2,13 @@
 
 All notable changes to DeckyReshade, newest first.
 
-## [Unreleased]
+## [2.0.0] - Unreleased
 
 ### ✨ Added
 
+- **ReShade:** version 6.9.0. With **Latest**, every game set up gets it by itself; 6.8.0 can still be picked.
+- **Games:** a ReShade that DeckyReshade did not put in a game's folder can be replaced with the plugin's: the game's page
+  shows it with its version and a button. The file is kept and comes back when you turn ReShade off there.
 - **Games:** a game whose folder or program has a name in an old character set (not UTF-8) can be turned on like any
   other.
 - **Updates:** **Update channel** in About, Stable or Beta. Beta also offers test versions before their full release.
@@ -13,27 +16,6 @@ All notable changes to DeckyReshade, newest first.
 ### 🔧 Changed
 
 - **Panel:** the message of an unexpected error no longer names an internal error type.
-
-### 🐛 Fixed
-
-- **Games:** when switching the ReShade version was cut off (a full disk, a power loss) and a game shares its folder with
-  a non-Steam shortcut, turning both off no longer leaves the older ReShade DLL there and another ReShade set aside.
-- **Games:** the Wine setting of an OpenGL or DirectX 10 game no longer stays behind for good when turning ReShade on is
-  cut off right after the setting was made.
-- **Plugin:** after an internal error a download no longer shows as running until Decky is restarted, and the list of
-  games set up shows what was really done.
-- **Settings:** values the installed version does not know are kept in the settings file when a setting is changed.
-
-## [2.0.0] - 2026-12-15
-
-### ✨ Added
-
-- **ReShade:** version 6.9.0. With **Latest**, every game set up gets it by itself; 6.8.0 can still be picked.
-- **Games:** a ReShade that DeckyReshade did not put in a game's folder can be replaced with the plugin's: the game's page
-  shows it with its version and a button. The file is kept and comes back when you turn ReShade off there.
-
-### 🔧 Changed
-
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - **Plugin:** the backend is a native program instead of Python. Games set up, the downloaded ReShade, shaders and
   RenoDX mods, the settings and every function in the panel stay as they were.
@@ -46,6 +28,10 @@ All notable changes to DeckyReshade, newest first.
   of its files: the files are taken out again, and the game's own `d3dcompiler_47.dll` and `Engine.ini` are put back.
   The same happens at the next start when Decky stopped or the device lost power meanwhile.
 - A DLL could be left empty after a power loss right after turning ReShade on.
+- A switch of the ReShade version that is cut off (a full disk, a power loss) no longer leaves its DLL in a game's folder
+  for good, without later updates and even after ReShade is turned off there.
+- The Wine setting of an OpenGL or DirectX 10 game no longer stays behind for good when turning ReShade on is cut off
+  right after the setting was made.
 - Turning ReShade off no longer deletes a DLL that was in the game folder before and is the same as the plugin's; it
   stays, and the message names it.
 - Switching the ReShade version tells which games could not be updated (a full disk, an SD card that is out) instead of
@@ -64,10 +50,12 @@ All notable changes to DeckyReshade, newest first.
 - Turning ReShade on no longer breaks a shader folder with a comma in its name in a game's `ReShade.ini`, or splits a
   line with an unusual character there or in `Engine.ini`.
 
+**Settings**
+
+- Values the installed version does not know are kept in the settings file when a setting is changed.
+
 **Plugin**
 
-- The plugin works again after Decky crashed or was killed, without restarting the device, and a backend that stopped
-  says so at once: restart Decky.
 - A Steam client without the game start and end event no longer stops the plugin from loading.
 - The Shaders page says why the package list could not be loaded and offers **Try again**, instead of showing a spinner
   forever.
