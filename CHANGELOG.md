@@ -19,6 +19,7 @@ All notable changes to DeckyReshade, newest first.
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - **Plugin:** the backend is a native program instead of Python. Games set up, the downloaded ReShade, shaders and
   RenoDX mods, the settings and every function in the panel stay as they were.
+- **Plugin:** runs on x86_64 processors only, so not on ARM handhelds such as the Odin 3.
 
 ### 🐛 Fixed
 

@@ -56,7 +56,7 @@ before you uninstall it.
 
 | Requirement | Details |
 |---|---|
-| **Device** | A SteamOS handheld. Tested on the **Legion Go 2** and **Legion Go S** |
+| **Device** | A SteamOS handheld with an x86_64 processor (not ARM ones such as the Odin 3). Tested on the **Legion Go 2** and **Legion Go S** |
 | **System** | SteamOS in Gaming Mode, tested on 3.9.5 and 3.9.10 |
 | **Plugin loader** | [Decky Loader](https://decky.xyz) |
 | **Games** | Windows games run through Proton. Native Linux and [Vulkan games](docs/GUIDE.md#what-works-and-what-does-not) do not work |
