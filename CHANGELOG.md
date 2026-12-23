@@ -106,6 +106,7 @@ All notable changes to DeckyReshade, newest first.
 - A switch whose change failed goes back to where it was; it used to stay where it was pressed until the panel was opened
   again.
 - Cancelling **Remove downloaded files** no longer leaves the **Troubleshooting** page.
+- Answering the question of **Use Rayek's store** no longer closes About, and an error of the change is shown there.
 - After a choice from a list, the focus is on that list again.
 
 **Settings**
