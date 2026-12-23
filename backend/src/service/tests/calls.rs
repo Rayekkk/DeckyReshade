@@ -325,9 +325,10 @@ fn a_game_that_went_while_a_call_waited_gets_no_files_at_its_old_place() {
 /// Turned off, or set up in another way, while a call waited for its download: the newer choice stays.
 #[test]
 fn a_change_that_waited_does_not_undo_a_newer_one() {
-    for newer in ["off", "d3d11"] {
+    for newer in ["off", "d3d11", "a session"] {
         let rig = Rig::new("newer-choice");
         assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+        rig.call("session_started", json!([10]));
         let reshade = rig.reshade.clone();
         let enable = |api: &str| {
             let args = (10, "game.exe".into(), api.into(), false, "".into(), false);
@@ -338,6 +339,7 @@ fn a_change_that_waited_does_not_undo_a_newer_one() {
             // both wait, the newer one first in line: as after a download that took longer
             let first = match newer {
                 "off" => tokio::task::spawn_local(reshade.clone().disable_game((10,))),
+                "a session" => tokio::task::spawn_local(reshade.clone().session_ended((10,))),
                 api => enable(api),
             };
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -346,13 +348,16 @@ fn a_change_that_waited_does_not_undo_a_newer_one() {
             assert!(!first.is_finished() && !late.is_finished());
             drop(lock);
             assert_eq!(first.await.unwrap()?["ok"], true);
-            Ok(json!(late.await.unwrap().unwrap_err().message()))
+            Ok(json!(
+                late.await.unwrap().err().map(|e| e.message().to_owned())
+            ))
         });
-        assert!(error.as_str().unwrap().contains("meanwhile"), "{error}");
-        assert!(!rig.game.join("d3d9.dll").exists(), "{newer}");
+        // a session counted meanwhile is no other choice
+        let made = newer == "a session";
+        let refused = error.as_str().is_some_and(|e| e.contains("meanwhile"));
+        assert_eq!((error.is_null(), refused), (made, !made), "{error}");
+        assert_eq!(rig.game.join("d3d9.dll").exists(), made, "{newer}");
         assert_eq!(rig.game.join("d3d11.dll").exists(), newer == "d3d11");
-        // a counted session is no other choice
-        assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
     }
 }
 
