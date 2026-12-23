@@ -18,6 +18,7 @@ fn hide(byte: u8, text: &mut String) {
 }
 
 /// The text of bytes that may hold a path.
+// deliberate: the proptest below calls it through `text`
 pub fn decode(data: &[u8]) -> String {
     let mut text = String::with_capacity(data.len());
     for chunk in data.utf8_chunks() {

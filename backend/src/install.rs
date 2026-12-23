@@ -681,6 +681,7 @@ impl Encoding {
     }
 
     /// The text without its mark; what cannot be read is U+FFFD.
+    // deliberate: no `Encoding::decode(` in a proptest; `text_comes_back_from_every_encoding` calls it on each value
     fn decode(self, data: &[u8]) -> String {
         match self {
             Self::Utf16 => {
