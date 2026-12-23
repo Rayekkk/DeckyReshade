@@ -6,7 +6,7 @@ All notable changes to DeckyReshade, newest first.
 
 ### ✨ Added
 
-- **ReShade:** version 6.9.0. With **Latest**, every game set up gets it by itself; 6.8.0 can still be picked.
+- **ReShade:** version 6.9.1. With **Latest**, every game set up gets it by itself; 6.8.0 can still be picked.
 - **Games:** a ReShade that DeckyReshade did not put in a game's folder can be replaced with the plugin's: the game's page
   shows it with its version and a button. The file is kept and comes back when you turn ReShade off there.
 - **Games:** a game whose folder or program has a name in an old character set (not UTF-8) can be turned on like any

@@ -30,9 +30,9 @@ const HOME_URL: &str = "https://reshade.me/";
 /// version -> SHA-256 of `ReShade_Setup_<version>.exe` and of `ReShade_Setup_<version>_Addon.exe`
 pub const KNOWN: [(&str, &str, &str); 7] = [
     (
-        "6.9.0",
-        "da0cd5c7b1e310e657458d69a88593249f5b484c3df925d81ed862a5e1bf175a",
-        "838cff900d7a3f43825ec53bdeb48cf16db0583096005b05d144f0336312bddc",
+        "6.9.1",
+        "383354d97bab8378bcc132e2e214010f7220f45021903108754bc4dac01b8eca",
+        "bbc176d567b1c4f68b91f1362fb24f3f607104a494f431d99427c2d819551f5a",
     ),
     (
         "6.8.0",
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn versions_are_known_and_read_as_numbers() {
-        assert_eq!(fallback(), "6.9.0");
+        assert_eq!(fallback(), "6.9.1");
         assert_eq!(versions().last(), Some(&"6.3.3"));
         assert_eq!(version_tuple("6.10.2"), Some(vec![6, 10, 2]));
         assert_eq!(version_tuple("6.x"), None);
@@ -519,8 +519,8 @@ mod tests {
         );
         // the start of each installer's sum
         for (version, addon, sum) in [
-            ("6.9.0", false, "da0cd5c7"),
-            ("6.9.0", true, "838cff90"),
+            ("6.9.1", false, "383354d9"),
+            ("6.9.1", true, "bbc176d5"),
             ("6.8.0", false, "207aea16"),
             ("6.8.0", true, "afe4c8f1"),
             ("6.5.1", false, "c384e894"),

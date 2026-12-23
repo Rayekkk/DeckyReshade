@@ -588,13 +588,13 @@ fn the_panel_is_told_which_games_a_switch_left_out() {
     rig.disable();
     std::fs::remove_file(&dll).unwrap();
     rig.enable("game.exe", "dxgi", false, "");
-    offer("6.9.0");
+    offer("6.9.1");
     *rig.reshade.note.borrow_mut() = "said before".into();
     rig.run(async {
-        rig.reshade.switch_build("6.9.0", false).await?;
+        rig.reshade.switch_build("6.9.1", false).await?;
         Ok(Value::Null)
     });
-    assert_eq!(std::fs::read(&dll).unwrap(), b"6.9.0");
+    assert_eq!(std::fs::read(&dll).unwrap(), b"6.9.1");
     assert_eq!(*rig.reshade.note.borrow(), "said before");
 }
 

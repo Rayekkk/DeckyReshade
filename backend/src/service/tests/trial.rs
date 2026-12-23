@@ -311,7 +311,7 @@ fn package() -> Package {
 fn ready(change: &Change) -> Rig {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let rig = Rig::new(&format!("trial-{}", COUNT.fetch_add(1, Ordering::Relaxed)));
-    for build in ["6.4.1-addon", "6.4.1", "6.5.1", "6.9.0-addon"] {
+    for build in ["6.4.1-addon", "6.4.1", "6.5.1", "6.9.1-addon"] {
         for bits in [32, 64] {
             let dll = format!("{build}/ReShade{bits}.dll");
             rig.steam

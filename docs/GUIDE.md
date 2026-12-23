@@ -18,7 +18,7 @@ update. DeckyReshade does all of that from the Quick Access Menu and keeps track
 | **Non-Steam games** | Windows games and emulators added to Steam work like Steam games |
 | **AutoHDR** | HDR for SDR games on HDR screens (Steam Deck OLED, Legion Go 2 and other OLED handhelds), per game |
 | **RenoDX** | Every game in your library that has a [RenoDX](https://github.com/clshortfuse/renodx) HDR mod shows its status and notes, including the Unreal Engine and Unity mods for the games they list; one switch downloads and installs it, with the Engine.ini lines an Unreal Engine game's note asks for |
-| **ReShade updates** | The newest ReShade DeckyReshade has checksums for, updated automatically in every game, or a fixed version (6.3.3 to 6.9.0); a newer ReShade on reshade.me is announced and comes with a plugin update |
+| **ReShade updates** | The newest ReShade DeckyReshade has checksums for, updated automatically in every game, or a fixed version (6.3.3 to 6.9.1); a newer ReShade on reshade.me is announced and comes with a plugin update |
 | **Shader packages** | The same list ReShade's own installer offers, shared by all games, with updates |
 | **No launch options** | ReShade starts by itself; OpenGL games (and Direct3D 10 when picked by hand) get a Wine setting for their executable alone, removed again with ReShade. Prefer launch options? **Use launch options** gives every game a Copy button |
 | **Never fails silently** | Each game shows when ReShade last started and its errors, and whether AutoHDR got HDR; if ReShade did not start twice in a row, you are told what to change |
