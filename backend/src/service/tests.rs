@@ -154,6 +154,10 @@ fn a_start_updates_to_a_known_reshade_without_waiting_a_day() {
     assert!(!due("latest", now() - CHECK_EVERY / 2.0));
     assert!(due("latest", now() - CHECK_EVERY * 2.0));
     assert!(due("latest", 0.0));
+    // no list of games: none could be moved, and the message about it would go
+    reshade.manifest.borrow_mut().problem = "damaged".into();
+    assert!(!due("latest", 0.0));
+    reshade.manifest.borrow_mut().problem.clear();
     // nothing set up yet: the setup downloads it
     reshade.release.borrow_mut().version = None;
     assert!(!due("latest", 0.0));

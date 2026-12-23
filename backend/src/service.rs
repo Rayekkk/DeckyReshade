@@ -306,6 +306,7 @@ impl Reshade {
     fn update_due(&self) -> bool {
         let installed = self.installed();
         installed.is_some()
+            && self.manifest.borrow().problem.is_empty() // no game can be moved, and a job would clear that message
             && self.settings.borrow().version == "latest"
             && (is_old(self.release.borrow().checked_at)
                 || newer(Some(release::fallback()), installed.as_deref()))
