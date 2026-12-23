@@ -41,8 +41,8 @@ export const ShadersPage: FC<{ state: State; working: boolean; run: Run }> = ({ 
         <PanelSection title="Packages">
           {state.shaders.packages.map(p => (
             <PanelSectionRow key={p.id}>
-              <ToggleField label={p.name} description={p.description} disabled={working || p.required}
-                checked={installed.includes(p.id)} onChange={on => run(() => setPackage(p.id, on))} />
+              <ToggleField label={p.name} description={p.description} checked={installed.includes(p.id)}
+                disabled={working || (p.required && installed.includes(p.id))} onChange={on => run(() => setPackage(p.id, on))} />
             </PanelSectionRow>
           ))}
         </PanelSection>

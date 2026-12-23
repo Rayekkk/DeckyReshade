@@ -696,3 +696,17 @@ test('shader packages and build settings send what was switched; a required pack
   find(h.render(), 'ToggleField', 'Use launch options').props.onChange(true);
   assert.deepEqual(h.respond('set_setting', ok(s)).args, ['use_launch_options', true]);
 });
+
+test('a required shader package that is missing can be installed, and then stays', async () => {
+  const h = panel();
+  const packages = [{ id: 'base', name: 'base', description: '', default: true, required: true }];
+  let tree = await open(h, state({ shaders: { installed: [], packages } }));
+  find(tree, 'Field', 'Shaders').props.onActivate();
+  tree = h.render();
+  assert.equal(find(tree, 'ToggleField', 'base').props.disabled, false);
+  find(tree, 'ToggleField', 'base').props.onChange(true);
+  assert.deepEqual(h.respond('set_package', ok(state({ shaders: { installed: ['base'], packages } }))).args, ['base', true]);
+  await settle();
+  const base = find(h.render(), 'ToggleField', 'base').props;
+  assert.deepEqual([base.checked, base.disabled], [true, true]);
+});
