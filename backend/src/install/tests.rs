@@ -1936,10 +1936,6 @@ fn turning_off_forgets_a_deleted_game_and_refuses_one_whose_card_is_out() {
     assert_eq!((manifest.entries.len(), saved().len()), (1, 1));
     std::fs::rename(&out, &card).unwrap();
     std::fs::remove_dir_all(card.join("steamapps/common/Game")).unwrap();
-    // to Steam it is still installed, and nothing else is there: this can be a drive that is not mounted
-    let e = disable(&mut manifest, 70).unwrap_err();
-    assert!(e.message().contains("is its SD card in?"), "{e}");
-    std::fs::remove_file(card.join("steamapps/appmanifest_70.acf")).unwrap();
     assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
     assert_eq!((manifest.entries.len(), saved().len()), (0, 0));
 }
@@ -1955,7 +1951,6 @@ fn a_game_is_forgotten_when_uninstalled_not_when_its_card_is_out() {
     assert!(manifest.entries.contains_key(&70));
     std::fs::rename(&out, &card).unwrap();
     std::fs::remove_dir_all(card.join("steamapps/common/Game")).unwrap();
-    std::fs::remove_file(card.join("steamapps/appmanifest_70.acf")).unwrap();
     let changed = follow_moved(&mut manifest, &[], &steam.root).unwrap();
     assert_eq!(changed, ["Game is no longer installed"]);
     let saved = Manifest::open(steam.home.join("manifest.json"));
@@ -1997,6 +1992,54 @@ fn a_game_behind_a_link_or_on_an_unmounted_drive_is_not_a_deleted_one() {
         assert_eq!(dir.read(&format!("{there}/dxgi.dll")), ANOTHER);
         assert_eq!(dir.files(there), [COMPILER, "dxgi.dll", "game.exe"]);
     }
+}
+
+/// The only game of its folder: in the home folder, or on a drive that is mounted, nothing there means it was deleted.
+#[test]
+#[cfg(unix)]
+fn a_deleted_game_that_was_alone_in_its_folder_is_forgotten() {
+    use crate::tests::HOME;
+    struct Drive(PathBuf);
+    impl Drop for Drive {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = Dir::new();
+    // a mount every Linux has and everybody can write to
+    let drive = Drive(format!("/dev/shm/reshade-{}", std::process::id()).into());
+    for (games, home) in [(dir.at("home/Games"), true), (drive.0.join("Games"), false)] {
+        for scanned in [true, false] {
+            let folder = games.join("Mine");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("game.exe"), "x").unwrap();
+            let mut manifest = dir.manifest();
+            let game = Game {
+                install_dir: s(&folder),
+                ..dir.game(70, "")
+            };
+            dir.enable_as(&mut manifest, &game, |_| {}).unwrap();
+            std::fs::remove_dir_all(&folder).unwrap();
+            HOME.set(home.then(|| dir.at("home")));
+            let left = match scanned {
+                true => follow_moved(&mut manifest, &[], &dir.0),
+                false => disable(&mut manifest, 70),
+            };
+            HOME.set(None);
+            let want = scanned.then_some("Game is no longer installed");
+            assert_eq!(left.unwrap(), Vec::from_iter(want), "home {home}");
+            assert!(dir.manifest().entries.is_empty(), "home {home}");
+            let _ = std::fs::remove_file(dir.at(ENGINE_BACKUP));
+            dir.write("cfg/Engine.ini", "[Core]\r\na=1\r\n");
+        }
+    }
+    // a link in the home folder to where a drive is mounted is no folder of the home
+    std::fs::create_dir(dir.at("mount")).unwrap();
+    std::os::unix::fs::symlink(dir.at("mount"), dir.at("home/drive")).unwrap();
+    HOME.set(Some(dir.at("home")));
+    let linked = may_be_mount_point(&dir.at("home/drive"));
+    HOME.set(None);
+    assert!(linked);
 }
 
 /// Ours brought by a switch to the bytes of the ReShade that was set aside.
@@ -2128,6 +2171,35 @@ fn a_disk_that_fails_to_sync_keeps_the_game_in_the_list() {
         dir.remove("game/dxgi.dll");
         dir.assert_off(&format!("{n}"));
     }
+}
+
+/// The game was installed a second time while the card with the first copy is out: the shortcut to the first one stays.
+#[test]
+fn a_shortcut_to_a_copy_on_a_card_that_is_out_is_kept() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("game/dxgi.dll", ANOTHER);
+    std::fs::create_dir_all(dir.at("card/common")).unwrap();
+    std::fs::rename(dir.at("game"), dir.at("card/common/Game")).unwrap();
+    let old = "card/common/Game";
+    for appid in [71, 70] {
+        dir.enable_as(&mut manifest, &dir.game(appid, old), |s| {
+            (s.engine_ini, s.replace) = (None, true);
+        })
+        .unwrap();
+    }
+    std::fs::rename(dir.at("card"), dir.at("out")).unwrap();
+    std::fs::create_dir_all(dir.at("int/common/Game")).unwrap();
+    std::fs::write(dir.at("int/common/Game/game.exe"), "x").unwrap();
+    let games = [dir.game(70, "int/common/Game")];
+    let changed = follow_moved(&mut manifest, &games, &dir.0).unwrap();
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert!(changed[0].starts_with("Game moved to"), "{changed:?}");
+    std::fs::rename(dir.at("out"), dir.at("card")).unwrap();
+    assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
+    assert_eq!(disable(&mut manifest, 71).unwrap(), [""; 0]);
+    assert_eq!(dir.read("card/common/Game/dxgi.dll"), ANOTHER);
+    assert_eq!(dir.files(old), [COMPILER, "dxgi.dll", "game.exe"]);
 }
 
 /// Engine.ini, or the whole prefix, behind a link to a drive that is out: nothing is made in its place, and the game

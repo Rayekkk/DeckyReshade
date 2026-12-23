@@ -18,6 +18,8 @@ thread_local! {
     pub(crate) static DISK: RefCell<Vec<PathBuf>> = const { RefCell::new(vec![]) };
     /// How many more folders this thread puts on the disk before the disk fails.
     pub(crate) static SYNCS: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The user's home folder on this thread, when not the real one.
+    pub(crate) static HOME: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
 /// `Manifest::save` calls this first.

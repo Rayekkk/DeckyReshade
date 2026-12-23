@@ -159,7 +159,7 @@ the official store stay installed, but get no update offers while it is selected
 | "…already exists in the game folder and is not ours" | A mod uses the same file name; the plugin leaves it alone |
 | "…set aside earlier in the game folder, is another file…" | Two different files of yours have been in ReShade's place: in Desktop Mode, move or delete the one you do not need (`dxgi.dll` or `dxgi.dll.deckyreshade-backup`), then try again |
 | "Not updated to ReShade …, because their ReShade file is not the plugin's" | The DLL was there before you turned ReShade on, or something replaced it since; the game's page says what it is and what to do |
-| "The game's folder is not available" | Its SD card is out; put it back and try again |
+| "The game's folder is not available" | Its SD card or drive is out; put it back and try again. If you deleted the game, make its empty folder again and turn ReShade off |
 | "The game's Wine prefix is not available", "Engine.ini: its link leads nowhere" | They are on a card or drive that is out; put it back and try again |
 | "ReShade is not fully turned off (…)" | The system did not let the named files be changed, for example on an SD card that turned read-only; when they can be changed again, turn ReShade off once more, or restart Decky |
 | Washed-out or too bright HDR | Turn on HDR in Steam's display settings, and use AutoHDR or RenoDX, not both |
@@ -268,8 +268,9 @@ file is still what the plugin wrote. A RenoDX add-on that is already the newest 
 GitHub) is not downloaded again, so an engine-wide mod is fetched once for all its games.
 
 A game moved to another library (Steam takes ReShade's files along) is followed there when the library is
-scanned, and one that is no longer installed is dropped from the list; a game on an SD card that is out stays set
-up until the card is back.
+scanned, and one that is no longer installed is dropped from the list; a game on an SD card or drive that is out stays
+set up until it is back. An empty folder outside your home folder, on no mounted drive, counts as the place of a drive
+that is out.
 
 After each session the plugin checks that ReShade wrote its log during it; a game where it did not twice in a
 row gets a notification, and so, once, does a game where the AutoHDR add-on left the picture in SDR. Nothing is installed system-wide and Proton is not modified.

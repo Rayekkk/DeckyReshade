@@ -1397,7 +1397,7 @@ fn turn_off(
     };
     let reachable = path(&entry.target_dir).is_dir();
     if !reachable && !program_folder_deleted(&entry) {
-        if !gone(appid, &entry) {
+        if !gone(&entry) {
             // an SD card taken out: forgetting the game would orphan its files
             return Err(Error::refusal(
                 "the game's folder is not available (is its SD card in?); nothing was changed",
@@ -1635,9 +1635,8 @@ fn install_dir_of(entry: &Entry) -> String {
 
 /// Whether the game's folder is gone for good (uninstalled, moved, deleted) rather than out of reach: the folder that
 /// held it is still there, which a library on an SD card taken out is not. A link that leads nowhere is out of reach,
-/// and so is a game whose folder was the only one there: an empty folder is what a drive leaves behind. Only of a
-/// library's `common` it is known better, by the game's manifest beside it.
-fn gone(appid: u64, entry: &Entry) -> bool {
+/// and so is a game in what can be the empty mount point of a drive.
+fn gone(entry: &Entry) -> bool {
     let install_dir = path(&install_dir_of(entry));
     let Some(parent) = install_dir.parent() else {
         return false;
@@ -1648,9 +1647,39 @@ fn gone(appid: u64, entry: &Entry) -> bool {
     if lexists(&install_dir) {
         return false;
     }
-    others.next().is_some()
-        || parent.ends_with("steamapps/common")
-            && !lexists(&parent.with_file_name(format!("appmanifest_{appid}.acf")))
+    others.next().is_some() || !may_be_mount_point(parent)
+}
+
+/// Whether an empty folder can be what a drive that is not mounted leaves behind: not in the user's home, not a Steam
+/// library's `common`, and not on a drive that is mounted.
+// shortcut: a drive mounted inside the home folder counts as an ordinary folder, read /etc/fstab when somebody has one
+fn may_be_mount_point(folder: &Path) -> bool {
+    let real = dk::fs::realpath(folder);
+    let in_home = home().is_some_and(|home| real.starts_with(dk::fs::realpath(&home)));
+    // /home, /var and /run are often mounts of the system's own, a drive is one below them
+    let below = |f: &&Path| **f == *real || f.components().count() > 2;
+    let mounted = |f: &Path| f.parent().is_some_and(|up| device(up) != device(f));
+    !in_home && !real.ends_with("steamapps/common") && !real.ancestors().filter(below).any(mounted)
+}
+
+fn home() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(home) = crate::tests::HOME.with_borrow(Clone::clone) {
+        return Some(home);
+    }
+    dk::user_home().ok()
+}
+
+/// The file system a folder is on.
+#[cfg(unix)]
+fn device(folder: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(folder).ok().map(|meta| meta.dev())
+}
+
+#[cfg(not(unix))]
+fn device(_: &Path) -> Option<u64> {
+    None
 }
 
 /// Whether the program's folder was deleted from a game that is still there: nothing of ours is left in it.
@@ -1697,7 +1726,7 @@ pub fn follow_moved(
         }
         let name = entry.name.clone();
         let Some(game) = games.iter().find(|g| g.appid == appid) else {
-            if gone(appid, &entry) {
+            if gone(&entry) {
                 forget(manifest, appid)?;
                 changed.push(format!("{name} is no longer installed"));
             }
@@ -1707,10 +1736,13 @@ pub fn follow_moved(
         if !path(&exe).is_file() {
             continue;
         }
-        // a shortcut to the program leads nowhere now; its records go to this game
+        // a shortcut to the program leads nowhere now; its records go to this game, unless the old folder is only out
+        // of reach and this is a second copy
+        let moved = gone(&entry);
         let shares = |(id, e): (&u64, &Entry)| {
             let other = !games.iter().any(|g| g.appid == *id) && *id != appid;
-            (other && same_folder(&e.target_dir, &entry.target_dir)).then(|| (*id, e.name.clone()))
+            (moved && other && same_folder(&e.target_dir, &entry.target_dir))
+                .then(|| (*id, e.name.clone()))
         };
         let shortcuts: Vec<_> = manifest.entries.iter().filter_map(shares).collect();
         for (id, name) in shortcuts {
