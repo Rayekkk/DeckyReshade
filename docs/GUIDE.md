@@ -80,7 +80,8 @@ AutoHDR and the mod itself stay off until you turn them on. Turning on AutoHDR o
 
 - **AutoHDR** adds the [AutoHDR add-on](https://github.com/EndlesslyFlowering/AutoHDR-ReShade), switches it on in
   `ReShade.ini` (`[HDR] EnableHDR=1`) and turns on [Pumbo's AdvancedAutoHDR](https://github.com/Filoppi/PumboAutoHDR)
-  in a first preset (only when the game has no preset yet). Fine-tune it in ReShade's menu. The add-on does not work
+  in a first preset (only when the game has no preset yet; in one of your own, turn the effect on yourself, and off
+  again for a RenoDX mod). Fine-tune it in ReShade's menu. The add-on does not work
   with every game (Cult of the Lamb stays in SDR): after a start that stayed in SDR, the game's page and a message say
   so.
 - **RenoDX** mods rebuild a game's tone mapping for real HDR. The list comes from the [RenoDX

@@ -209,6 +209,17 @@ test('HDR: HDR off in Steam is said with a way there, and AutoHDR tells what the
   tree = on.render();
   assert.equal(button(tree, 'Open display settings'), undefined);
   assert.ok(findText(tree, 'The last start was in HDR.'));
+  // a preset of the user's is left alone: what to switch in it is said for each kind of HDR
+  assert.ok(findText(tree, 'already had its own ReShade preset, turn on the AdvancedAutoHDR effect'));
+  assert.equal(findText(tree, 'turn it off there'), undefined);
+  tree = await open(on, state());
+  find(tree, 'Field', 'This game: Hades').props.onActivate();
+  on.render();
+  on.respond('get_game', gameInfo());
+  await settle();
+  tree = on.render();
+  assert.ok(findText(tree, 'If the AdvancedAutoHDR effect is on in ReShade (Home), turn it off there'));
+  assert.equal(findText(tree, 'turn on the AdvancedAutoHDR'), undefined);
 });
 
 test('an engine-wide RenoDX mod says what it is, and why when it cannot be installed from here', async () => {

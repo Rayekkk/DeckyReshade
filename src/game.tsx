@@ -220,7 +220,8 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
                 : renodxOn ? "Off while the RenoDX mod is on: use one or the other."
                 : <>
                   {info.autohdr && info.log?.found && AUTOHDR_RESULT[info.log.autohdr ?? ""]}
-                  <div>Turns SDR into HDR on HDR screens.{state.reshade.autohdr_ready ? "" : " Downloads the add-on first (about 150 KB)."}</div>
+                  <div>Turns SDR into HDR on HDR screens.{state.reshade.autohdr_ready ? "" : " Downloads the add-on first (about 150 KB)."}
+                    {info.autohdr && " If the game already had its own ReShade preset, turn on the AdvancedAutoHDR effect in ReShade (Home)."}</div>
                 </>}
               onChange={on => apply(true, { autohdr: on })} />,
           )}
@@ -248,6 +249,9 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
                 : `Downloads the mod from ${mod?.host || "its author"} and puts it next to ReShade. If the game has its own HDR setting, turn it on there.`}
               onChange={on => apply(on || !!info.enabled, { renodx: on ? renodx : "" })} />,
           )}
+          {renodxOn && row(<div style={muted}>
+            If the AdvancedAutoHDR effect is on in ReShade (Home), turn it off there: with the mod it would process the picture twice.
+          </div>)}
           {renodxOn && row(
             <ActionButton disabled={busyHere} onClick={() => apply(true)} description="Downloads the newest snapshot of the mod again.">
               Update RenoDX mod
