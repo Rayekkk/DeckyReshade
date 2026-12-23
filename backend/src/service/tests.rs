@@ -134,6 +134,31 @@ fn autohdr_downloads_its_shader_package_only_when_it_is_missing() {
 }
 
 #[test]
+fn a_start_updates_to_a_known_reshade_without_waiting_a_day() {
+    let (dir, reshade) = with_addon_build("update-due"); // 6.5.1
+    let due = |version: &str, checked_at: f64| {
+        reshade.settings.borrow_mut().version = version.into();
+        reshade.release.borrow_mut().checked_at = Some(checked_at);
+        reshade.update_due()
+    };
+    assert!(due("latest", now()), "a newer one came with the plugin");
+    assert!(!due("6.5.1", now()), "a fixed version stays");
+    assert!(!due("6.5.1", 0.0));
+    // the newest known is in use: reshade.me is asked once a day
+    let newest = release::fallback();
+    let root = reshade.reshade_root();
+    let from = root.join(release::variant("6.5.1", true));
+    std::fs::rename(from, root.join(release::variant(newest, true))).unwrap();
+    reshade.release.borrow_mut().version = Some(newest.into());
+    assert!(!due("latest", now()));
+    assert!(due("latest", 0.0));
+    // nothing set up yet: the setup downloads it
+    reshade.release.borrow_mut().version = None;
+    assert!(!due("latest", 0.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_build_is_not_switched_back_while_it_is_being_switched() {
     let (dir, reshade) = with_addon_build("switch-back");
     // the switch to the standard build still runs: games have the add-on build until it ends

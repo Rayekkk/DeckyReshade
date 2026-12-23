@@ -85,6 +85,10 @@ Known differences from 1.1.0, not in the cases:
 - Another ReShade in the place of the plugin's has its own refusal, `get_game` lists such a DLL in `others`, and `enable_game`
   takes `replace` to set it aside; a version switch names the games it left alone because of it. 1.1.0 refused it like any
   other file and skipped such a game without a word.
+- With "latest", a start moves the games to a newer ReShade the plugin knows even when reshade.me was asked less than a day
+  ago; 1.1.0 waited for the day to end. `recovered` has a fixed version because of it.
+- The message after a switch that did not reach every game also mentions AutoHDR and RenoDX, and the one about a session
+  without HDR a screen that has none.
 - A comma in a folder name in the search paths of `ReShade.ini` stays written as `,,`, as ReShade does it, in the user's
   folders and in ours; 1.1.0 made it a single comma, which ReShade reads as two folders.
 - A game set up with Engine.ini is not turned off while a process runs in its prefix; 1.1.0 put the original back, and the

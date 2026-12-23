@@ -268,7 +268,6 @@ impl Reshade {
                 error!("startup scan: {e}");
             }
         });
-        let is_old = |at: Option<f64>| now() - at.unwrap_or(0.0) > CHECK_EVERY;
         let (fetched_at, format) = {
             let list = self.renodx.borrow();
             (list.fetched_at, list.format)
@@ -281,15 +280,23 @@ impl Reshade {
                 }
             });
         }
-        let latest = self.settings.borrow().version == "latest";
-        let checked_at = self.release.borrow().checked_at;
-        if self.installed().is_some() && latest && is_old(checked_at) {
+        if self.update_due() {
             let s = self.clone();
             spawn(self, async move {
                 s.job("Checking for a new ReShade…", true, Work::Update)
                     .await;
             });
         }
+    }
+
+    /// With "latest": reshade.me is asked once a day, and a newer ReShade that came with a plugin update waits for
+    /// nothing.
+    fn update_due(&self) -> bool {
+        let installed = self.installed();
+        installed.is_some()
+            && self.settings.borrow().version == "latest"
+            && (is_old(self.release.borrow().checked_at)
+                || newer(Some(release::fallback()), installed.as_deref()))
     }
 
     // ---- state ---------------------------------------------------------------------------------------------------
@@ -616,6 +623,11 @@ impl Build {
         }
         Ok(files)
     }
+}
+
+/// Whether what was loaded or checked then is due again.
+fn is_old(at: Option<f64>) -> bool {
+    now() - at.unwrap_or(0.0) > CHECK_EVERY
 }
 
 fn spawn(plugin: &Rc<Reshade>, task: impl std::future::Future<Output = ()> + 'static) {

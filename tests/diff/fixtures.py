@@ -378,7 +378,8 @@ def recovered_case():
                     "exe": "gone.exe", "bits": 64, "api": "dxgi", "files": {}}}
     write(settings / "manifest.json", "{broken", 0o600)
     write(settings / "manifest.json.last-good", json.dumps(good), 0o600)
-    write(settings / "settings.json", '{"addon": false}', 0o600)
+    # a fixed version: with "latest" the Rust side would download the newer ReShade at the start
+    write(settings / "settings.json", '{"addon": false, "version": "6.8.0"}', 0o600)
     case("recovered", "recovered", [
         call("scan_games"), call("get_state"), call("get_game", 100), call("session_started", 100),
         call("session_ended", 100), call("disable_game", 777), call("disable_game", 100), call("get_state"),

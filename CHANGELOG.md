@@ -77,6 +77,11 @@ All notable changes to DeckyReshade, newest first.
 - The text of **Use launch options** no longer says that nothing changes outside the game folder: a RenoDX mod for an
   Unreal Engine game can still change its `Engine.ini`.
 
+**ReShade version**
+
+- With **Latest**, a new ReShade that comes with a plugin update reaches the games when Decky starts next. It could wait
+  a day or longer, until the next check of reshade.me.
+
 **Settings**
 
 - Values the installed version does not know are kept in the settings file when a setting is changed.
