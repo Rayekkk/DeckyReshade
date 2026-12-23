@@ -23,7 +23,8 @@ export const panel = {
   nav: null as { page: string | null; gameId: number | null; gameFromList: boolean } | null, resume: false,
   drafts: {} as Record<number, Choice>,
   pick: null as { appid: number; choice: Choice } | null, onPick: null as (() => void) | null,
-  applying: null as Promise<string> | null, // the change of a game still running, also after the QAM was closed
+  // games being changed now, also by a panel closed since; onApplied tells the one mounted now how each change ended
+  applying: [] as number[], onApplied: null as ((appid: number, name: string, why: string) => void) | null,
   later: null as Later | null, onRun: null as ((call: Later) => void) | null,
 };
 type Later = () => Promise<Result<State>>;
@@ -99,9 +100,12 @@ export const copyLaunchOptions = async (name: string, api: string) => {
 
 // Turn ReShade on or off for one game. Returns why it failed (also shown as a toast titled with the game), "" when
 // it worked.
-export const applyGame = (...change: Parameters<typeof changeGame>) => {
-  const running = changeGame(...change).finally(() => { if (panel.applying === running) panel.applying = null; });
-  return panel.applying = running;
+export const applyGame = async (...change: Parameters<typeof changeGame>) => {
+  const [appid, name] = change;
+  panel.applying.push(appid);
+  const why = await changeGame(...change).finally(() => panel.applying.splice(panel.applying.indexOf(appid), 1));
+  panel.onApplied?.(appid, name, why);
+  return why;
 };
 const changeGame = async (appid: number, name: string, on: boolean, exe = "", api = "", autohdr = false,
   renodx = "", replace = false): Promise<string> => {

@@ -3,7 +3,7 @@
 // Copyright (c) 2026 Rayek
 
 // One game: ReShade on or off, AutoHDR, a RenoDX mod, the executable and graphics API, ReShade's log.
-import { DropdownItem, Field, Navigation, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
+import { DropdownItem, Field, Navigation, PanelSection, PanelSectionRow, Spinner, ToggleField } from "@decky/ui";
 import { FC, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   API_LABEL, APIS, DXGI_APIS, GameInfo, getGame, getLogs, getRenodxMods, LogSummary, RENODX_STATUS, RenodxMod, renodxBadge,
@@ -60,10 +60,11 @@ const ModNote: FC<{ mod: RenodxMod }> = ({ mod }) => {
 // The installable RenoDX mods, for picking one by hand; loaded again when the list is fetched again (`at`).
 let renodxMods: { at: number; mods: { name: string; status: string }[] } | null = null;
 
-// `fail` shows a refused change at the top of the page until the next action (UI.md §5).
-export const GamePage: FC<{ game: State["games"][number]; state: State; working: boolean; setBusy: (b: boolean) => void;
-  refresh: () => void; fail: (why: string) => void }> =
-  ({ game, state, working, setBusy, refresh, fail }) => {
+// `waiting`: a change of this game made before the menu was opened again still runs; until its end ReShade can only be
+// turned off here. `fail` shows a refused change at the top of the page until the next action (UI.md §5).
+export const GamePage: FC<{ game: State["games"][number]; state: State; working: boolean; waiting: boolean;
+  setBusy: (b: boolean) => void; refresh: () => void; fail: (why: string) => void }> =
+  ({ game, state, working, waiting, setBusy, refresh, fail }) => {
     // what the user chose here, kept while a dropdown menu outside the QAM has the panel unmounted (shared.tsx)
     const draft = (panel.drafts[game.appid] ??= {});
     const [info, setInfo] = useState<GameInfo | null>(null);
@@ -92,7 +93,7 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
       setLoading(false);
     }, [game.appid]);
 
-    useEffect(() => { load(draft.exe ?? "", draft.renodx ?? "", true); }, [load]);
+    useEffect(() => { load(draft.exe ?? "", draft.renodx ?? "", true); }, [load, waiting]);
     useEffect(() => {
       const listener = () => setPicks(n => n + 1);
       panel.onPick = listener;
@@ -168,12 +169,19 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
     };
 
     const row = (child: ReactNode) => <PanelSectionRow>{child}</PanelSectionRow>;
-    const busyHere = working || loading;
+    const busyHere = working || loading || waiting;
     return (
       <>
         <PanelSection title="ReShade">
+          {waiting && row(
+            <Field label="The last change is not finished yet" description={"A RenoDX mod can take a few minutes to download."
+              + (info.enabled ? " You can still turn ReShade off." : "")}>
+              <Spinner style={{ width: "20px" }} />
+            </Field>,
+          )}
           {row(
-            <ToggleField label="ReShade in this game" checked={!!info.enabled} disabled={busyHere || (!info.enabled && !supported)}
+            <ToggleField label="ReShade in this game" checked={!!info.enabled}
+              disabled={working || loading || (!info.enabled && (waiting || !supported))}
               description={!info.enabled && !supported
                 ? "This game uses Vulkan, which is not supported. If it has a DirectX mode, pick that under Graphics API below."
                 : <LastRun log={info.log} enabled={!!info.enabled} />} onChange={on => apply(on)} />,

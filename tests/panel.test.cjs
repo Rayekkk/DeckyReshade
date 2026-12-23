@@ -807,6 +807,7 @@ test('turning ReShade off in all games asks first, goes on past a refusal and sa
   await settle();
   tree = h.render();
   assert.ok(findText(find(tree, 'Field', 'God of War').props.description, 'ReShade off'), 'the list is up to date');
+  assert.ok(findText(tree, 'God of War: close the game first'), 'the refusal names its game on another page');
   assert.ok(!button(tree, 'Turn off ReShade in all games').props.disabled, 'done');
 });
 
@@ -846,6 +847,67 @@ test('a change that still runs when the menu is opened again is waited for, and 
     tree = await page(await open(h, state()), off);
     assert.ok(!toggle(tree).disabled);
   }
+});
+
+test('a long RenoDX download started before the menu was opened again holds only its own game, which can be turned off', async () => {
+  const h = panel();
+  const s = state();
+  const page = async (tree, name, info) => {
+    find(tree, 'Field', name).props.onActivate();
+    h.render();
+    h.respond('get_game', gameInfo(info));
+    await settle();
+    return h.render();
+  };
+  const toggle = (tree, label = 'ReShade in this game') => find(tree, 'ToggleField', label).props;
+  const reason = tree => find(tree, 'Field', 'The last change is not finished yet');
+  const games = tree => { find(tree, 'Field', 'Games').props.onActivate(); return h.render(); };
+  const noMod = { renodx: { installed: '', auto: mod.name, mod } };
+  let tree = await page(games(await open(h, s)), 'God of War', noMod);
+  toggle(tree, 'Use the RenoDX mod').onChange(true);
+  assert.equal(reason(h.render()), undefined, 'the panel it was made in has its controls disabled only for the call');
+  await settle();
+  h.unmount();  // the user closes the menu during the download
+
+  tree = games(await open(h, s));
+  assert.ok(!button(tree, 'Turn off ReShade in all games').props.disabled);
+  tree = await page(tree, 'Hades', { enabled: false, api: null, ...noMod });
+  assert.ok(!toggle(tree).disabled, 'another game can be changed');
+  assert.equal(reason(tree), undefined);
+  for (const [name, label] of [['ReShade version', 'Add-on build'], ['ReShade version', 'Use launch options']]) {
+    tree = await open(h, s);
+    find(tree, 'Field', name).props.onActivate();
+    assert.ok(!toggle(h.render(), label).disabled, label);
+  }
+
+  tree = await page(games(await open(h, s)), 'God of War', noMod);
+  assert.match(reason(tree).props.description, /RenoDX mod can take a few minutes.*can still turn ReShade off/);
+  assert.ok(toggle(tree, 'Use the RenoDX mod').disabled && toggle(tree, 'AutoHDR').disabled, 'no second change over it');
+  assert.ok(!toggle(tree).disabled, 'but off');
+  toggle(tree).onChange(false);
+  await settle();
+  h.respond('disable_game', { ok: true, kept: [] });
+  await settle();
+  const off = gameInfo({ enabled: false, api: null, ...noMod });
+  h.respond('get_game', off);
+  await settle();
+  h.respond('get_state', ok(state({ enabled: [] })));
+  await settle();
+  tree = h.render();
+  assert.ok(reason(tree), 'the download still runs');
+  assert.deepEqual([toggle(tree).checked, toggle(tree).disabled], [false, true]);
+
+  // the download ends while another page is open: the refusal is shown there, and the state is read again
+  tree = await open(h, state({ enabled: [] }));
+  const why = 'ReShade was turned on, off or changed in this game meanwhile.';
+  h.respond('enable_game', { ok: false, error: why });
+  await settle();
+  h.respond('get_state', ok(state({ enabled: [] })));
+  await settle();
+  assert.ok(findText(h.render(), why));
+  tree = await page(games(h.render()), 'God of War', { enabled: false, api: null, ...noMod });
+  assert.equal(reason(tree), undefined);
+  assert.ok(!toggle(tree).disabled, 'free again');
 });
 
 test('a game set up that is not in the library now has its name, the reason and a way to turn it off', async () => {

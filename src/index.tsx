@@ -39,8 +39,11 @@ const Content: FC = () => {
   const [state, setStateRaw] = useState<State | null>(panel.lastState);
   const [error, setError] = useState("");
   const [failure, setFailure] = useState("");  // the last refused action, until the next action or page (UI.md §5)
-  const [busy, setBusy] = useState(false);
-  const [applied, setApplied] = useState(0);  // counts changes that ended after the menu was opened again
+  const [busy, setBusyRaw] = useState(false);
+  const busyNow = useRef(false);  // the same, for a listener between two renders
+  const setBusy = useCallback((b: boolean) => { busyNow.current = b; setBusyRaw(b); }, []);
+  // games whose change still ran when the menu was opened again: only their pages wait for it
+  const [waiting, setWaiting] = useState(() => [...panel.applying]);
   const [page, setPageRaw] = useState<Page | null>((resumed?.page as Page | null) ?? null);
   const [gameId, setGameId] = useState<number | null>(resumed?.gameId ?? null);
   const [gameFromList, setGameFromList] = useState(resumed?.gameFromList ?? false); // opened from Games (else main)
@@ -83,14 +86,19 @@ const Content: FC = () => {
     setBusy(false);
     return r;
   };
-  // a game changed before the menu was closed and opened again: wait for it, then show how it ended
-  const followApplying = async () => {
-    setBusy(true);
-    while (panel.applying) setFailure(await panel.applying);  // more than one: turning off in all games
-    await refresh();
-    setApplied(n => n + 1);
-    setBusy(false);
-  };
+  // how the change of a game ended, also one made before the menu was closed and opened again
+  useEffect(() => {
+    const stillWaiting = () => setWaiting(games => games.filter(g => panel.applying.includes(g)));
+    const listener = async (appid: number, name: string, why: string) => {
+      const here = panel.nav?.page === "game" && panel.nav.gameId === appid;
+      if (why) setFailure(here ? why : `${name}: ${why}`);
+      if (!busyNow.current) await refresh();  // else the call this panel waits for does it at its end
+      stillWaiting();
+    };
+    panel.onApplied = listener;
+    stillWaiting();  // one may have ended since the first render
+    return () => { if (panel.onApplied === listener) panel.onApplied = null; };
+  }, [refresh]);
   // a choice made in a dropdown menu, which Decky unmounts the panel for: run here, also when made meanwhile
   useEffect(() => {
     const listener = (call: Parameters<Run>[0]) => void run(call);
@@ -98,7 +106,6 @@ const Content: FC = () => {
     const waiting = panel.later;
     panel.later = null;
     if (waiting) listener(waiting);
-    else if (panel.applying) void followApplying();
     return () => { if (panel.onRun === listener) panel.onRun = null; };
   }, []);
 
@@ -217,8 +224,8 @@ const Content: FC = () => {
       <PageShell onBack={up}>
         <PageHeader title={game?.name ?? gone?.name ?? "Game"} back={gameFromList ? "Games" : "ReShade"} onBack={up} focus={visible} />
         {status}
-        {game ? <GamePage key={`${game.appid}-${applied}`} game={game} state={state} working={working} setBusy={setBusy} refresh={refresh}
-          fail={setFailure} />
+        {game ? <GamePage key={game.appid} game={game} state={state} working={working} waiting={waiting.includes(game.appid)}
+          setBusy={setBusy} refresh={refresh} fail={setFailure} />
           : <PanelSection>
             {!state.scanned ? infoRow("Scanning your library…", "Its page opens when the game is found.")
               : gone ? infoRow("Not in the library now", "The game's SD card or drive is out, or the game was removed from "

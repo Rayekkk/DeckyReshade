@@ -77,8 +77,7 @@ All notable changes to DeckyReshade, newest first.
 - Turning ReShade off in a game moved since the library was scanned takes the files out of its new folder.
 - Turning ReShade off while the game's Wine prefix is on a card or drive that is out no longer leaves the plugin's settings
   in it for good: the game stays in the list until the prefix is back.
-- Turning ReShade off, or picking another mod, while a RenoDX mod still downloads is no longer undone when the download
-  ends.
+- Turning ReShade off while a RenoDX mod still downloads is no longer undone when the download ends.
 - Two games that share an engine-wide RenoDX mod can be turned on at the same time; one of them could fail while both
   downloaded the mod.
 - A RenoDX mod that is updated while it is being copied to another game is still recognized as the plugin's when
@@ -88,8 +87,8 @@ All notable changes to DeckyReshade, newest first.
 - A Steam game with a quote or a backslash in its name is in the list, under its correct name.
 - Turning ReShade on no longer breaks a shader folder with a comma in its name in a game's `ReShade.ini`, or splits a
   line with an unusual character there or in `Engine.ini`.
-- When the menu is opened again while a game is still being changed, its page shows how the change ended. It stayed on the
-  old state.
+- When the menu is opened again while a game is still being changed, its page says so and shows how the change ended. It
+  stayed on the old state. Until then ReShade can only be turned off there; other games are free.
 - The text of **Use the RenoDX mod** no longer says that turning the mod off resets Upgrade Path; only `Engine.ini` is
   put back.
 - The text of **Use launch options** no longer says that nothing changes outside the game folder: a RenoDX mod for an
