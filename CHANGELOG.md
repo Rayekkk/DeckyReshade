@@ -15,21 +15,38 @@ All notable changes to DeckyReshade, newest first.
 
 ### 🔧 Changed
 
-- **Games:** the game's page says how to open ReShade (Home) also after you turn it on, and that a new game starts with no
+**Games**
+
+- The game's page says how to open ReShade (Home) also after you turn it on, and that a new game starts with no
   effects on.
-- **Games:** after ReShade is turned off, the game's page keeps the graphics API and the RenoDX mod picked until the menu
+- After ReShade is turned off, the game's page keeps the graphics API and the RenoDX mod picked until the menu
   is closed. The advice to turn ReShade off and on again now also mentions AutoHDR and RenoDX, which stay off after it.
-- **ReShade version:** the text of **Add-on build** says that it is for every game and what stops working without it.
-- **HDR:** the messages about HDR that is off also name a screen without HDR as a possible reason.
-- **AutoHDR:** the game's page says when to turn the AdvancedAutoHDR effect on or off by hand in a preset of your own.
-- **AutoHDR:** turning it on in a game without ReShade turns ReShade on too, as the RenoDX switch does.
-- **Games:** **Turn off ReShade in all games** asks first and says what is forgotten and what stays.
-- **Games:** the switch of a Vulkan game says why it cannot be turned on.
-- **Panel:** the message of an unexpected error no longer names an internal error type.
-- **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
-- **Plugin:** the backend is a native program instead of Python. Games set up, the downloaded ReShade, shaders and
-  RenoDX mods, the settings and every function in the panel stay as they were.
-- **Plugin:** runs on x86_64 processors only, so not on ARM handhelds such as the Odin 3.
+- **Turn off ReShade in all games** asks first and says what is forgotten and what stays.
+- The switch of a Vulkan game says why it cannot be turned on.
+
+**AutoHDR**
+
+- The game's page says when to turn the AdvancedAutoHDR effect on or off by hand in a preset of your own.
+- Turning it on in a game without ReShade turns ReShade on too, as the RenoDX switch does.
+
+**HDR**
+
+- The messages about HDR that is off also name a screen without HDR as a possible reason.
+
+**ReShade version**
+
+- The text of **Add-on build** says that it is for every game and what stops working without it.
+
+**Panel**
+
+- The message of an unexpected error no longer names an internal error type.
+
+**Plugin**
+
+- The license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
+- The backend is a native program instead of Python. Games set up, the downloaded ReShade, shaders and
+  RenoDX mods and the settings stay as they were, and the panel keeps every function.
+- Runs on x86_64 processors only, so not on ARM handhelds such as the Odin 3.
 
 ### 🐛 Fixed
 
