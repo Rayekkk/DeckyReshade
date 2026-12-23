@@ -3,7 +3,7 @@
 // Copyright (c) 2026 Rayek
 
 // One game: ReShade on or off, AutoHDR, a RenoDX mod, the executable and graphics API, ReShade's log.
-import { DropdownItem, Field, Navigation, PanelSection, PanelSectionRow, Spinner, ToggleField } from "@decky/ui";
+import { Field, Navigation, PanelSection, PanelSectionRow, Spinner } from "@decky/ui";
 import { FC, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   API_LABEL, APIS, DXGI_APIS, GameInfo, getGame, getLogs, getRenodxMods, LogSummary, RENODX_STATUS, RenodxMod, renodxBadge,
@@ -11,9 +11,9 @@ import {
 } from "./api";
 import { settle } from "@rayek/deckykit/frontend/result";
 import {
-  ago, applyGame, Choice, copyLaunchOptions, errorStyle, keepPage, muted, NAME, okText, panel, pick, showText, warnText,
+  ago, applyGame, Choice, copyLaunchOptions, errorStyle, muted, NAME, okText, panel, pick, showText, warnText,
 } from "./shared";
-import { ActionButton, colors, notify, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { ActionButton, colors, notify, Select, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 
 const ANTICHEAT_WARNING = "Anti-cheat detected: ReShade in online games can get you kicked or banned. " +
   "Turning it on is at your own risk.";
@@ -180,7 +180,7 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
             </Field>,
           )}
           {row(
-            <ToggleField label="ReShade in this game" checked={!!info.enabled}
+            <Switch label="ReShade in this game" checked={!!info.enabled}
               disabled={working || loading || (!info.enabled && (waiting || !supported))}
               description={!info.enabled && !supported
                 ? "This game uses Vulkan, which is not supported. If it has a DirectX mode, pick that under Graphics API below."
@@ -222,7 +222,7 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
             </ActionButton>,
           )}
           {row(
-            <ToggleField label="AutoHDR" checked={!!info.autohdr} disabled={busyHere || (!info.autohdr && (!autohdrPossible || renodxOn))}
+            <Switch label="AutoHDR" checked={!!info.autohdr} disabled={busyHere || (!info.autohdr && (!autohdrPossible || renodxOn))}
               description={!addon ? "Needs the add-on build (ReShade version page)."
                 : !DXGI_APIS.includes(effective) ? "Works only with DirectX 10/11/12 games."
                 : renodxOn ? "Off while the RenoDX mod is on: use one or the other."
@@ -244,7 +244,7 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
               : "The RenoDX list is not loaded yet (ReShade version page → Refresh RenoDX list)."} />,
           )}
           {row(
-            <ToggleField label="Use the RenoDX mod" checked={renodxOn}
+            <Switch label="Use the RenoDX mod" checked={renodxOn}
               disabled={busyHere || (!renodxOn && (!addon || !!info.autohdr || !info.enabled && !supported || !renodx || (!!mod && !modFits)))}
               description={!addon ? "Needs the add-on build (ReShade version page)."
                 : info.autohdr ? "Off while AutoHDR is on: use one or the other."
@@ -266,27 +266,27 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
             </ActionButton>,
           )}
           {mods && mods.length > 0 && row(
-            <DropdownItem layout="below" childrenContainerWidth="max" label="Another RenoDX mod" disabled={busyHere} selectedOption={renodx || null}
+            <Select layout="below" childrenContainerWidth="max" label="Another RenoDX mod" disabled={busyHere} selectedOption={renodx || null}
               strDefaultLabel="None" description="Only if the matched one is wrong or none was found."
               rgOptions={mods.map(m => ({ data: m.name, label: `${renodxBadge(m.status)} ${m.name}${m.name === info.renodx?.auto ? " (matched)" : ""}` }))}
-              onMenuWillOpen={keepPage} onChange={o => pick(game.appid, { renodx: o.data })} />,
+              onChange={o => pick(game.appid, { renodx: o.data })} />,
           )}
         </PanelSection>
 
         <PanelSection title="Advanced">
           {row(
-            <DropdownItem layout="below" childrenContainerWidth="max" label="Executable" disabled={busyHere} selectedOption={info.exe}
+            <Select layout="below" childrenContainerWidth="max" label="Executable" disabled={busyHere} selectedOption={info.exe}
               description={`${info.bits}-bit. ReShade goes into this file's folder; pick the one that runs the game.`}
               rgOptions={(info.candidates ?? []).map(c => ({ data: c.exe, label: `${c.exe} (${c.bits}-bit)${c.running ? ", running now" : ""}` }))}
-              onMenuWillOpen={keepPage} onChange={o => pick(game.appid, { exe: o.data })} />,
+              onChange={o => pick(game.appid, { exe: o.data })} />,
           )}
           {row(
-            <DropdownItem layout="below" childrenContainerWidth="max" label="Graphics API" disabled={busyHere} selectedOption={api ?? "auto"}
+            <Select layout="below" childrenContainerWidth="max" label="Graphics API" disabled={busyHere} selectedOption={api ?? "auto"}
               description={info.detected_how === "default" ? "Could not be read from the game; DirectX 10/11/12 is the most common."
                 : detected === "vulkan" ? "Vulkan games are not supported. If the game also has a DirectX mode, pick that here."
                 : "If ReShade does not appear, try another one; dinput8 works with most games as a last resort."}
               rgOptions={[{ data: "auto", label: `Auto: ${API_LABEL[detected] ?? detected}` }, ...APIS.map(a => ({ data: a, label: API_LABEL[a] }))]}
-              onMenuWillOpen={keepPage} onChange={o => pick(game.appid, { api: o.data === "auto" ? null : o.data as string })} />,
+              onChange={o => pick(game.appid, { api: o.data === "auto" ? null : o.data as string })} />,
           )}
           {row(
             <ActionButton disabled={!info.log?.found} onClick={showLog}>

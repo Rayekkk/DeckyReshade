@@ -3,15 +3,15 @@
 // Copyright (c) 2026 Rayek
 
 // The pages behind the main list: shaders, ReShade version, troubleshooting (About is DeckyKit's about.tsx).
-import { DropdownItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
+import { PanelSection, PanelSectionRow } from "@decky/ui";
 import { FC, useEffect, useRef, useState } from "react";
 import {
   checkReshade, getLogs, loadPackages, refreshRenodx, removeData, saveReport, setPackage, setSetting, setVersion, State,
   updateReshade, updateShaders,
 } from "./api";
 import { settle } from "@rayek/deckykit/frontend/result";
-import { ago, keepPage, NAME, okText, runLater, showText, versionLabel, warnText } from "./shared";
-import { ActionButton, confirmAction, infoRow, notify, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { ago, NAME, okText, runLater, showText, versionLabel, warnText } from "./shared";
+import { ActionButton, confirmAction, infoRow, notify, Select, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 import { resetWizard, Run } from "./wizard";
 
 export const ShadersPage: FC<{ state: State; working: boolean; run: Run }> = ({ state, working, run }) => {
@@ -41,7 +41,7 @@ export const ShadersPage: FC<{ state: State; working: boolean; run: Run }> = ({ 
         <PanelSection title="Packages">
           {state.shaders.packages.map(p => (
             <PanelSectionRow key={p.id}>
-              <ToggleField label={p.name} description={p.description} checked={installed.includes(p.id)}
+              <Switch label={p.name} description={p.description} checked={installed.includes(p.id)}
                 disabled={working || (p.required && installed.includes(p.id))} onChange={on => run(() => setPackage(p.id, on))} />
             </PanelSectionRow>
           ))}
@@ -77,20 +77,20 @@ export const ReshadePage: FC<{ state: State; working: boolean; run: Run }> = ({ 
           </PanelSectionRow>
         )}
         <PanelSectionRow>
-          <DropdownItem layout="below" childrenContainerWidth="max" label="Version" disabled={working} selectedOption={settings.version}
+          <Select layout="below" childrenContainerWidth="max" label="Version" disabled={working} selectedOption={settings.version}
             description="Changing it moves every game to that version."
             rgOptions={["latest", ...reshade.versions].map(v => ({ data: v, label: versionLabel(v, reshade.versions[0]) }))}
-            onMenuWillOpen={keepPage} onChange={o => runLater(() => setVersion(o.data))} />
+            onChange={o => runLater(() => setVersion(o.data))} />
         </PanelSectionRow>
         <PanelSectionRow>
-          <ToggleField label="Add-on build" checked={settings.addon} disabled={working}
+          <Switch label="Add-on build" checked={settings.addon} disabled={working}
             description="For every game. AutoHDR, RenoDX and depth add-ons need it: while it is off, they do not work in any game. ReShade itself turns add-ons off in online games."
             onChange={on => run(() => setSetting("addon", on))} />
         </PanelSectionRow>
       </PanelSection>
       <PanelSection title="Launch options">
         <PanelSectionRow>
-          <ToggleField label="Use launch options" checked={settings.use_launch_options} disabled={working}
+          <Switch label="Use launch options" checked={settings.use_launch_options} disabled={working}
             description={settings.use_launch_options
               ? "You add ReShade's line to each game's launch options: turning a game on copies it, and the game's page has a Copy button. Games turned on now get no Wine setting; outside the game folder only Engine.ini is changed, for an Unreal Engine game whose RenoDX mod asks for it."
               : "Off: no launch options needed. ReShade starts by itself; OpenGL games (and Direct3D 10 when picked by hand) get a Wine setting for their executable, made after the game's first start. Turn on if ReShade does not start in a game."}

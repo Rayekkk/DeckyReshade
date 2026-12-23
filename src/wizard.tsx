@@ -3,12 +3,12 @@
 // Copyright (c) 2026 Rayek
 
 // The first-run wizard: build, version, AutoHDR, one download, then how to use it.
-import { DropdownItem, PanelSection, PanelSectionRow, Spinner, ToggleField } from "@decky/ui";
+import { PanelSection, PanelSectionRow, Spinner } from "@decky/ui";
 import { FC, useEffect, useState } from "react";
 import { setup, State } from "./api";
 import { Result } from "@rayek/deckykit/frontend/result";
 import { errorStyle, versionLabel } from "./shared";
-import { ActionButton, infoRow } from "@rayek/deckykit/frontend/ui";
+import { ActionButton, infoRow, Select, Switch } from "@rayek/deckykit/frontend/ui";
 
 export type Run = (call: () => Promise<Result<State>>) => Promise<Result<State>>;
 
@@ -76,7 +76,7 @@ export const Wizard: FC<{ state: State; busy: boolean; run: Run; onDone: () => v
     return (
       <PanelSection title={title(2, "ReShade version")}>
         <PanelSectionRow>
-          <DropdownItem layout="below" childrenContainerWidth="max" label="Version" selectedOption={w.version}
+          <Select layout="below" childrenContainerWidth="max" label="Version" selectedOption={w.version}
             description="Latest is the newest version DeckyReshade has checksums for; every game gets new versions by itself. Pick a fixed version only if a game needs it; you can change it later."
             rgOptions={["latest", ...reshade.versions].map(v => ({ data: v, label: versionLabel(v, reshade.versions[0]) }))}
             onChange={o => set({ version: o.data })} />
@@ -90,7 +90,7 @@ export const Wizard: FC<{ state: State; busy: boolean; run: Run; onDone: () => v
     return (
       <PanelSection title={title(3, "AutoHDR")}>
         <PanelSectionRow>
-          <ToggleField label="Download AutoHDR" checked={w.autohdr} onChange={on => set({ autohdr: on })}
+          <Switch label="Download AutoHDR" checked={w.autohdr} onChange={async on => set({ autohdr: on })}
             description="Turns SDR games into HDR on HDR screens (Steam Deck OLED and other OLED handhelds). Needs HDR on in Steam's display settings and a DirectX 10/11/12 game. You turn it on per game." />
         </PanelSectionRow>
         <PanelSectionRow><ActionButton onClick={() => set({ step: steps })}>Next</ActionButton></PanelSectionRow>

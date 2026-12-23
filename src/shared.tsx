@@ -3,11 +3,11 @@
 // Copyright (c) 2026 Rayek
 
 // What every page uses: text styles, turning a game on or off, copying launch options, the log dialog and page icons.
-import { ConfirmModal, Focusable, ScrollPanelGroup, showModal } from "@decky/ui";
+import { ConfirmModal, Focusable, ScrollPanelGroup } from "@decky/ui";
 import { ReactNode } from "react";
 import { disableGame, enableGame, State, VERSION_NOTE } from "./api";
 import { Result, settle } from "@rayek/deckykit/frontend/result";
-import { colors, notify } from "@rayek/deckykit/frontend/ui";
+import { colors, notify, openWindow } from "@rayek/deckykit/frontend/ui";
 
 export const NAME = "DeckyReshade";
 
@@ -16,11 +16,10 @@ export type Choice = { exe?: string; api?: string | null; renodx?: string };
 
 // Survives the QAM remounting the panel: the last state and a job error the user closed (a new error, a different
 // text, shows again). Steam shows dropdown menus and dialogs outside the QAM, and Decky unmounts the panel
-// while they are open: with `resume` set (keepPage) the panel comes back on `nav`, the page it showed, with `drafts`,
-// and `pick` takes a dropdown choice made meanwhile to the game page mounted after it.
+// while they are open: it comes back on its page (useKeptState) with `drafts`, and `pick` takes a dropdown choice made
+// meanwhile to the game page mounted after it.
 export const panel = {
   lastState: null as State | null, dismissedError: "",
-  nav: null as { page: string | null; gameId: number | null; gameFromList: boolean } | null, resume: false,
   drafts: {} as Record<number, Choice>,
   pick: null as { appid: number; choice: Choice } | null, onPick: null as (() => void) | null,
   // games being changed now, also by a panel closed since; onApplied tells the one mounted now how each change ended
@@ -29,19 +28,11 @@ export const panel = {
 };
 type Later = () => Promise<Result<State>>;
 
-/** Before a dropdown menu or a dialog: the panel comes back on this page. For DropdownItem's onMenuWillOpen. */
-export const keepPage = (show?: () => void) => { panel.resume = true; show?.(); };
-
-/** The page to come back to on the panel's first render, or null when the QAM was opened afresh (drafts go). */
-export const takeResume = () => {
-  const nav = panel.resume ? panel.nav : null;
-  panel.resume = false;
-  if (!nav) {
-    panel.drafts = {};
-    panel.pick = null;
-    panel.later = null;
-  }
-  return nav;
+/** The QAM was opened afresh: what an earlier opening left goes. */
+export const startAnew = () => {
+  panel.drafts = {};
+  panel.pick = null;
+  panel.later = null;
 };
 
 /** A main-panel call from a dropdown (the ReShade version), run by the panel mounted now or the one mounted next. */
@@ -120,9 +111,8 @@ const changeGame = async (appid: number, name: string, on: boolean, exe = "", ap
 
 // A log in a scrollable dialog (the D-pad scrolls it once focused).
 export const showText = (title: string, text: string) => {
-  keepPage();
-  showModal(
-    <ConfirmModal strTitle={title} bAlertDialog strOKButtonText="Close"
+  openWindow(title, close =>
+    <ConfirmModal strTitle={title} bAlertDialog strOKButtonText="Close" closeModal={close}
       strDescription={
         <ScrollPanelGroup>
           <Focusable style={{ maxHeight: "55vh", overflowY: "auto" }} onActivate={() => {}}>
@@ -131,8 +121,7 @@ export const showText = (title: string, text: string) => {
             </pre>
           </Focusable>
         </ScrollPanelGroup>
-      } />,
-  );
+      } />);
 };
 
 // ---- page chrome: a short list of pages, each opened from a row of the main page (UI.md §1 level B) -------------

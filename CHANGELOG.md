@@ -101,6 +101,13 @@ All notable changes to DeckyReshade, newest first.
 - A switch of the build or version that a restart cut off is finished at the next start. The panel showed the new choice
   while games kept the old ReShade. The add-on build has to be picked again: some online games do not allow it.
 
+**Panel**
+
+- A switch whose change failed goes back to where it was; it used to stay where it was pressed until the panel was opened
+  again.
+- Cancelling **Remove downloaded files** no longer leaves the **Troubleshooting** page.
+- After a choice from a list, the focus is on that list again.
+
 **Settings**
 
 - Values the installed version does not know are kept in the settings file when a setting is changed.

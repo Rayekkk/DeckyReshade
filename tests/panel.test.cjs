@@ -469,6 +469,7 @@ test('AutoHDR turned on while ReShade is off turns both on; refused, the page ke
   find(h.render(), 'ToggleField', 'AutoHDR').props.onChange(true);
   await settle();
   assert.deepEqual(h.calls.find(c => c.name === 'enable_game').args, [80, 'GoW.exe', 'd3d11', true, '', false]);
+  h.render();
   h.respond('enable_game', { ok: false, error: 'close the game first' });
   await settle();
   h.respond('get_game', gameInfo(off));
@@ -842,7 +843,8 @@ test('a change that still runs when the menu is opened again is waited for, and 
     await settle();
     tree = h.render();
     assert.deepEqual([toggle(tree).checked, !!toggle(tree).disabled], [!why, false]);
-    assert.equal(!!find(tree, 'Field', 'Could not complete'), !!why, 'the reason is on the page');
+    assert.equal(find(tree, 'Field', 'Could not complete')?.props.description.props.children, why || undefined,
+      'the reason is on the page, without the name of its game');
     // the next opening waits for nothing
     tree = await page(await open(h, state()), off);
     assert.ok(!toggle(tree).disabled);
@@ -904,7 +906,8 @@ test('a long RenoDX download started before the menu was opened again holds only
   await settle();
   h.respond('get_state', ok(state({ enabled: [] })));
   await settle();
-  assert.ok(findText(h.render(), why));
+  assert.ok(findText(h.render(), `God of War: ${why}`), 'with the name, as another page is open');
+  h.respond('get_game', off);  // asked by the closed page
   tree = await page(games(h.render()), 'God of War', { enabled: false, api: null, ...noMod });
   assert.equal(reason(tree), undefined);
   assert.ok(!toggle(tree).disabled, 'free again');
@@ -1010,4 +1013,54 @@ test('a required shader package that is missing can be installed, and then stays
   await settle();
   const base = find(h.render(), 'ToggleField', 'base').props;
   assert.deepEqual([base.checked, base.disabled], [true, true]);
+});
+
+test('a switch whose change was refused goes back to what is true', async () => {
+  const refused = { ok: false, error: 'No.' };
+  const pack = { id: 'extra', name: 'extra', description: '', default: false, required: false };
+  const s = state({ shaders: { installed: [], packages: [pack] } });
+  const off = gameInfo({ enabled: false, api: null, renodx: { installed: '', auto: '', mod } });
+  for (const [page, label, call, info] of [['Shaders', 'extra', 'set_package'], ['ReShade version', 'Add-on build', 'set_setting'],
+    ['ReShade version', 'Use launch options', 'set_setting'], ['This game: Hades', 'ReShade in this game', 'enable_game', off],
+    ['This game: Hades', 'AutoHDR', 'enable_game', off], ['This game: Hades', 'Use the RenoDX mod', 'enable_game', off],
+    ['This game: Hades', 'ReShade in this game', 'disable_game', gameInfo()]]) {
+    const h = panel();
+    h.running = { appid: 80 };
+    find(await open(h, s), 'Field', page).props.onActivate();
+    h.render();
+    const answer = async () => { if (info) { h.respond('get_game', info); await settle(); } };
+    await answer();
+    const shown = () => find(h.render(), 'ToggleField', label).props;
+    const was = shown().checked;
+    shown().onChange(!was);
+    assert.equal(shown().checked, !was, `${label}: moves at once`);
+    await settle();
+    h.respond(call, refused); await settle();
+    await answer();
+    h.render(); await settle();
+    assert.equal(shown().checked, was, label);
+  }
+});
+
+test('a cancelled question and a closed log, which unmount the panel, leave the page open', async () => {
+  const h = panel(), s = state({ enabled: [] });
+  find(await open(h, s), 'Field', 'Troubleshooting').props.onActivate();
+  const back = async () => { h.unmount(); h.remount(); h.respond('get_state', ok(s)); await settle(); return h.render(); };
+  click(h.render(), 'Remove downloaded files');
+  assert.ok(button(await back(), 'Remove downloaded files'));
+  h.modals[0].props.onCancel();
+  click(h.render(), 'Show plugin log');
+  h.respond('get_logs', { ok: true, plugin: 'log' }); await settle();
+  assert.equal(find(h.modals[1], 'ConfirmModal').props.strTitle, 'DeckyReshade log');
+  assert.ok(button(await back(), 'Remove downloaded files'));
+  h.advance(5000);
+  assert.ok(!button(await open(h, s), 'Remove downloaded files'), 'opened by the user: the main page');
+});
+
+test('choosing the update channel, whose menu unmounts the panel, leaves About open', async () => {
+  const h = panel();
+  find(await open(h, state()), 'Field', 'About').props.onActivate();
+  find(h.render(), 'DropdownItem', 'Update channel').props.onMenuWillOpen(() => {});
+  h.render();
+  assert.ok(find(h.remount(), 'DropdownItem', 'Update channel'));
 });

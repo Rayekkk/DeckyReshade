@@ -15,8 +15,8 @@ import { GamePage } from "./game";
 import { ReshadePage, ShadersPage, TroubleshootingPage } from "./pages";
 import { settle } from "@rayek/deckykit/frontend/result";
 import { onAppLifetime, runningApp } from "@rayek/deckykit/frontend/steamInternals";
-import { applyGame, errorStyle, ICONS, keepPage, muted, NAME, panel, runLater, takeResume, warnText } from "./shared";
-import { ActionButton, confirmAction, infoRow, notify, PageHeader, PageShell, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { applyGame, errorStyle, ICONS, muted, NAME, panel, runLater, startAnew, warnText } from "./shared";
+import { ActionButton, confirmAction, infoRow, notify, PageHeader, PageShell, SectionLink, statusPlaceholder, useKeptState } from "@rayek/deckykit/frontend/ui";
 import { inWizard, Run, Wizard } from "./wizard";
 
 type Page = "games" | "game" | "shaders" | "reshade" | "troubleshooting" | "about";
@@ -35,7 +35,9 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 // back from a dropdown menu or a dialog, which Decky unmounts the panel for, it is on the page it was.
 const Content: FC = () => {
   const visible = useQuickAccessVisible();
-  const [resumed] = useState(takeResume);
+  const [seen, setSeen] = useKeptState("seen", false);  // true from the start only in a panel that came back
+  const [resumed] = useState(() => { if (!seen) startAnew(); return seen; });
+  useEffect(() => setSeen(true), []);
   const [state, setStateRaw] = useState<State | null>(panel.lastState);
   const [error, setError] = useState("");
   const [failure, setFailure] = useState("");  // the last refused action, until the next action or page (UI.md §5)
@@ -44,10 +46,11 @@ const Content: FC = () => {
   const setBusy = useCallback((b: boolean) => { busyNow.current = b; setBusyRaw(b); }, []);
   // games whose change still ran when the menu was opened again: only their pages wait for it
   const [waiting, setWaiting] = useState(() => [...panel.applying]);
-  const [page, setPageRaw] = useState<Page | null>((resumed?.page as Page | null) ?? null);
-  const [gameId, setGameId] = useState<number | null>(resumed?.gameId ?? null);
-  const [gameFromList, setGameFromList] = useState(resumed?.gameFromList ?? false); // opened from Games (else main)
-  panel.nav = { page, gameId, gameFromList };
+  const [page, setPageRaw] = useKeptState<Page | null>("page", null);
+  const [gameId, setGameId] = useKeptState<number | null>("game", null);
+  const [gameFromList, setGameFromList] = useKeptState("from-list", false); // opened from Games (else main)
+  const shownGame = useRef<number | null>(null);  // for a listener too
+  shownGame.current = page === "game" ? gameId : null;
   const [back, setBack] = useState("");  // the row of the page just left: focused once on the way back
   const openers = useRef<Partial<Record<Page, string>>>({});  // the row that opened each page
   const [, rerender] = useState(0);
@@ -90,8 +93,7 @@ const Content: FC = () => {
   useEffect(() => {
     const stillWaiting = () => setWaiting(games => games.filter(g => panel.applying.includes(g)));
     const listener = async (appid: number, name: string, why: string) => {
-      const here = panel.nav?.page === "game" && panel.nav.gameId === appid;
-      if (why) setFailure(here ? why : `${name}: ${why}`);
+      if (why) setFailure(shownGame.current === appid ? why : `${name}: ${why}`);
       if (!busyNow.current) await refresh();  // else the call this panel waits for does it at its end
       stillWaiting();
     };
@@ -136,7 +138,6 @@ const Content: FC = () => {
       notify(NAME, `${ok} of ${plural(games.length, "game")} restored to how they were.`);
       return settle(getState());
     };
-    keepPage();
     confirmAction(`Turn off ReShade in ${plural(games.length, "game")}?`,
       "Each game's graphics API, AutoHDR and RenoDX mod choices are forgotten. Your ReShade settings and presets stay in the game folders.",
       "Turn off", () => { const done = work(); runLater(() => done); }, { destructive: true });
