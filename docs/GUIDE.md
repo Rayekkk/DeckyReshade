@@ -206,7 +206,18 @@ Gaming Mode:
 - AutoHDR switching a DirectX 11 game to HDR, according to the logs. I have not judged its picture by eye yet;
 - executable and API detection across a 47-game library.
 
-Not tested yet: DirectX 8, 9 and 10 games, non-Steam games, the Steam Deck and other handhelds.
+Version 2.0.0 was also checked on Legion Go 2 with SteamOS 3.9.10 and Decky Loader 4.0.0, by the logs, the files and the
+panel's texts, not by the picture:
+
+- ReShade 6.8.0 in a DirectX 11 game with AutoHDR (Hollow Knight), a DirectX 9 game (This War of Mine) and a 32-bit OpenGL
+  game (The Binding of Isaac: Rebirth): the shaders compile, and turning ReShade off puts the game's files and Wine settings
+  back;
+- turning ReShade off is refused while an Unreal Engine game set up with Engine.ini runs (Satisfactory), and nothing changes;
+- a missing Standard effects package installed again from the Shaders page;
+- the daily update from ReShade 6.8.0 to 6.9.0, and Hollow Knight started with 6.9.0. **Simulated:** the time of the last
+  check was moved back by hand, and Hollow Knight was the only game set up.
+
+Not tested yet: DirectX 8 and 10 games, non-Steam games, the Steam Deck and other handhelds.
 
 Every DLL and add-on placed in a game folder is checked by SHA-256, and turning ReShade off restores each game's
 files and Wine settings. Automated tests run on Linux for every change.
