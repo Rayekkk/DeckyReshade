@@ -287,6 +287,33 @@ impl Entry {
         }
     }
 
+    /// Takes over what another entry of the same folder has on record there.
+    pub fn take_over(&mut self, other: &Self) {
+        self.theirs.retain(|name| !other.files.contains_key(name));
+        for (name, sha256) in &other.files {
+            match self.files.get(name) {
+                None => {
+                    self.files.insert(name.clone(), sha256.clone());
+                }
+                // the folder has one of the two
+                Some(own) if own != sha256 => {
+                    let replacing = self.replacing.entry(name.clone());
+                    replacing.or_insert_with(|| sha256.clone());
+                }
+                Some(_) => {}
+            }
+        }
+        for (own, others) in [
+            (&mut self.replacing, &other.replacing),
+            (&mut self.backups, &other.backups),
+        ] {
+            for (name, sha256) in others {
+                let own = own.entry(name.clone());
+                own.or_insert_with(|| sha256.clone());
+            }
+        }
+    }
+
     /// Whether a file with this SHA-256 is one we wrote: the last one, or the one before when a write was cut off.
     pub fn wrote(&self, name: &str, sha256: &str) -> bool {
         let recorded = |files: &Files| files.get(name).is_some_and(|sha| sha == sha256);

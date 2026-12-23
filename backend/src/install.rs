@@ -1381,8 +1381,8 @@ fn turn_off(
         return Ok(vec![]);
     };
     let reachable = path(&entry.target_dir).is_dir();
-    if !reachable {
-        if !gone(&entry) {
+    if !reachable && !program_folder_deleted(&entry) {
+        if !gone(appid, &entry) {
             // an SD card taken out: forgetting the game would orphan its files
             return Err(Error::refusal(
                 "the game's folder is not available (is its SD card in?); nothing was changed",
@@ -1589,19 +1589,47 @@ fn install_dir_of(entry: &Entry) -> String {
 }
 
 /// Whether the game's folder is gone for good (uninstalled, moved, deleted) rather than out of reach: the folder that
-/// held it is still there, which a library on an SD card taken out is not.
-fn gone(entry: &Entry) -> bool {
-    let install_dir = install_dir_of(entry);
-    !path(&install_dir).is_dir() && path(&dirname(&install_dir)).is_dir()
+/// held it is still there, which a library on an SD card taken out is not. A link that leads nowhere is out of reach,
+/// and so is a game whose folder was the only one there: an empty folder is what a drive leaves behind. Only of a
+/// library's `common` it is known better, by the game's manifest beside it.
+fn gone(appid: u64, entry: &Entry) -> bool {
+    let install_dir = path(&install_dir_of(entry));
+    let Some(parent) = install_dir.parent() else {
+        return false;
+    };
+    let Ok(mut others) = std::fs::read_dir(parent) else {
+        return false;
+    };
+    if lexists(&install_dir) {
+        return false;
+    }
+    others.next().is_some()
+        || parent.ends_with("steamapps/common")
+            && !lexists(&parent.with_file_name(format!("appmanifest_{appid}.acf")))
 }
 
-/// Drop a game whose folder is gone. Its Wine setting goes too when its prefix is still there and free.
+/// Whether the program's folder was deleted from a game that is still there: nothing of ours is left in it.
+fn program_folder_deleted(entry: &Entry) -> bool {
+    let install_dir = path(&install_dir_of(entry));
+    let target = path(&entry.target_dir);
+    let folders = target.ancestors().take_while(|f| **f != *install_dir);
+    let first = folders.filter(|f| !f.is_dir()).last();
+    install_dir.is_dir() && first.is_some_and(|f| !lexists(f)) // a link that leads nowhere is out of reach
+}
+
+/// Drop a game whose folder is gone. Its Wine setting goes too when its prefix is still there and free. Another entry
+/// for that folder gets its records: the folder may have moved with that game.
 fn forget(manifest: &mut Manifest, appid: u64) -> Result<(), Error> {
-    let entry = manifest.entries.shift_remove(&appid);
-    if let Some(wine) = entry.and_then(|e| e.wine)
-        && !prefix_in_use(&wine.prefix)
-    {
-        let _ = remove_dll_override(&wine.prefix, &wine.exe, &wine.dll);
+    if let Some(entry) = manifest.entries.shift_remove(&appid) {
+        let others = manifest.entries.values_mut();
+        for other in others.filter(|o| same_folder(&o.target_dir, &entry.target_dir)) {
+            other.take_over(&entry);
+        }
+        if let Some(wine) = entry.wine
+            && !prefix_in_use(&wine.prefix)
+        {
+            let _ = remove_dll_override(&wine.prefix, &wine.exe, &wine.dll);
+        }
     }
     manifest.save()
 }
@@ -1616,13 +1644,15 @@ pub fn follow_moved(
     let mut changed = vec![];
     let known: Vec<u64> = manifest.entries.keys().copied().collect();
     for appid in known {
-        let mut entry = manifest.entries[&appid].clone();
+        let Some(entry) = manifest.entries.get(&appid).cloned() else {
+            continue; // forgotten below
+        };
         if path(&entry.target_dir).is_dir() {
             continue;
         }
         let name = entry.name.clone();
         let Some(game) = games.iter().find(|g| g.appid == appid) else {
-            if gone(&entry) {
+            if gone(appid, &entry) {
                 forget(manifest, appid)?;
                 changed.push(format!("{name} is no longer installed"));
             }
@@ -1632,6 +1662,17 @@ pub fn follow_moved(
         if !path(&exe).is_file() {
             continue;
         }
+        // a shortcut to the program leads nowhere now; its records go to this game
+        let shares = |(id, e): (&u64, &Entry)| {
+            let other = !games.iter().any(|g| g.appid == *id) && *id != appid;
+            (other && same_folder(&e.target_dir, &entry.target_dir)).then(|| (*id, e.name.clone()))
+        };
+        let shortcuts: Vec<_> = manifest.entries.iter().filter_map(shares).collect();
+        for (id, name) in shortcuts {
+            forget(manifest, id)?;
+            changed.push(format!("{name} is no longer installed"));
+        }
+        let mut entry = manifest.entries[&appid].clone();
         entry.target_dir = dirname(&exe);
         if let Some(wine) = &mut entry.wine
             && !path(&wine.prefix).is_dir()

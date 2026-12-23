@@ -1936,6 +1936,10 @@ fn turning_off_forgets_a_deleted_game_and_refuses_one_whose_card_is_out() {
     assert_eq!((manifest.entries.len(), saved().len()), (1, 1));
     std::fs::rename(&out, &card).unwrap();
     std::fs::remove_dir_all(card.join("steamapps/common/Game")).unwrap();
+    // to Steam it is still installed, and nothing else is there: this can be a drive that is not mounted
+    let e = disable(&mut manifest, 70).unwrap_err();
+    assert!(e.message().contains("is its SD card in?"), "{e}");
+    std::fs::remove_file(card.join("steamapps/appmanifest_70.acf")).unwrap();
     assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
     assert_eq!((manifest.entries.len(), saved().len()), (0, 0));
 }
@@ -1951,6 +1955,7 @@ fn a_game_is_forgotten_when_uninstalled_not_when_its_card_is_out() {
     assert!(manifest.entries.contains_key(&70));
     std::fs::rename(&out, &card).unwrap();
     std::fs::remove_dir_all(card.join("steamapps/common/Game")).unwrap();
+    std::fs::remove_file(card.join("steamapps/appmanifest_70.acf")).unwrap();
     let changed = follow_moved(&mut manifest, &[], &steam.root).unwrap();
     assert_eq!(changed, ["Game is no longer installed"]);
     let saved = Manifest::open(steam.home.join("manifest.json"));
@@ -1958,6 +1963,40 @@ fn a_game_is_forgotten_when_uninstalled_not_when_its_card_is_out() {
     // the prefix Steam left behind has no setting of ours
     let reg = std::fs::read(card.join("steamapps/compatdata/70/pfx/user.reg")).unwrap();
     assert_eq!(reg, b"WINE\n");
+}
+
+/// A game reached through a link to a card, or right under the mount point of a drive, which stays as an empty folder.
+#[test]
+#[cfg(unix)]
+fn a_game_behind_a_link_or_on_an_unmounted_drive_is_not_a_deleted_one() {
+    for linked in [true, false] {
+        let dir = Dir::new();
+        std::fs::create_dir(dir.at("mount")).unwrap();
+        dir.write("game/dxgi.dll", ANOTHER);
+        std::fs::rename(dir.at("game"), dir.at("card")).unwrap();
+        let (folder, there) = match linked {
+            true => {
+                std::os::unix::fs::symlink(dir.at("card"), dir.at("game")).unwrap();
+                ("game", "card")
+            }
+            false => {
+                std::fs::rename(dir.at("card"), dir.at("mount/Game")).unwrap();
+                ("mount/Game", "mount/Game")
+            }
+        };
+        let mut manifest = dir.manifest();
+        dir.enable_as(&mut manifest, &dir.game(70, folder), |s| s.replace = true)
+            .unwrap();
+        std::fs::rename(dir.at(there), dir.at("out")).unwrap();
+        let changed = follow_moved(&mut manifest, &[], &dir.0).unwrap();
+        assert_eq!(changed, [""; 0], "linked {linked}");
+        let e = disable(&mut manifest, 70).unwrap_err();
+        assert!(e.message().contains("is its SD card in?"), "{e}");
+        std::fs::rename(dir.at("out"), dir.at(there)).unwrap();
+        assert_eq!(disable(&mut dir.manifest(), 70).unwrap(), [""; 0]);
+        assert_eq!(dir.read(&format!("{there}/dxgi.dll")), ANOTHER);
+        assert_eq!(dir.files(there), [COMPILER, "dxgi.dll", "game.exe"]);
+    }
 }
 
 /// Two switches in a row that a full disk stops at the same step, any of them: our DLL is still known as ours.
@@ -2144,6 +2183,61 @@ fn entries_that_reach_a_folder_through_a_link_share_its_files() {
     }
 }
 
+/// A Steam game and a shortcut to its program, moved to another library: the shortcut leads nowhere, and the game's entry
+/// gets what it had on record.
+#[test]
+fn a_moved_game_takes_over_the_records_of_its_shortcut() {
+    for (first, second) in [(71, 70), (70, 71)] {
+        for deep in [false, true] {
+            let at = format!("{first} on first, deep {deep}");
+            let dir = Dir::new();
+            let mut manifest = dir.manifest();
+            dir.write("game/dxgi.dll", ANOTHER);
+            // the program in a subfolder of the Steam game: the shortcut knows only that one
+            let (old, new, exe, program) = match deep {
+                true => ("lib/Game", "lib2/Game", "bin/game.exe", "lib2/Game/bin"),
+                false => ("lib/Game", "lib2/Game", "game.exe", "lib2/Game"),
+            };
+            let folder = program.replace("lib2", "lib");
+            for lib in ["lib/other", "lib2"] {
+                std::fs::create_dir_all(dir.at(lib)).unwrap();
+            }
+            if deep {
+                std::fs::create_dir(dir.at(old)).unwrap();
+            }
+            std::fs::rename(dir.at("game"), dir.at(&folder)).unwrap();
+            let steam = dir.game(70, old);
+            let shortcut = dir.game(71, &folder);
+            for appid in [first, second] {
+                let game = if appid == 70 { &steam } else { &shortcut };
+                dir.enable_as(&mut manifest, game, |s| {
+                    if appid == 70 {
+                        s.exe = exe;
+                        s.sources.pop(); // no add-on
+                        (s.preset, s.choices) = (None, choices(false));
+                    }
+                    (s.engine_ini, s.replace) = (None, true);
+                })
+                .unwrap();
+            }
+            std::fs::rename(dir.at(old), dir.at(new)).unwrap();
+            let mut changed = follow_moved(&mut manifest, &[dir.game(70, new)], &dir.0).unwrap();
+            changed.sort();
+            assert_eq!(changed.len(), 2, "{at}: {changed:?}");
+            assert_eq!(changed[0], "Game is no longer installed", "{at}");
+            let mut manifest = dir.manifest();
+            assert_eq!(manifest.entries.len(), 1, "{at}");
+            assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0], "{at}");
+            assert_eq!(dir.read(&format!("{program}/dxgi.dll")), ANOTHER, "{at}");
+            assert_eq!(
+                dir.files(program),
+                [COMPILER, "dxgi.dll", "game.exe"],
+                "{at}"
+            );
+        }
+    }
+}
+
 #[test]
 #[cfg(unix)]
 fn a_linked_engine_ini_comes_back_where_the_link_leads() {
@@ -2158,6 +2252,29 @@ fn a_linked_engine_ini_comes_back_where_the_link_leads() {
     assert!(dir.at("cfg/Engine.ini").is_symlink());
     assert_eq!(dir.read("sync/Engine.ini"), "[Core]\r\na=1\r\n");
     dir.assert_off("off");
+}
+
+#[test]
+fn a_game_whose_program_folder_was_deleted_can_be_turned_off() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    std::fs::create_dir_all(dir.at("game/bin/x64")).unwrap();
+    std::fs::write(dir.at("game/bin/x64/game.exe"), "x").unwrap();
+    let game = dir.game(70, "game");
+    dir.enable_as(&mut manifest, &game, |s| s.exe = "bin/x64/game.exe")
+        .unwrap();
+    std::fs::rename(dir.at("game/bin"), dir.at("out")).unwrap();
+    #[cfg(unix)]
+    {
+        // a link that leads nowhere can lead to a card that is out
+        std::os::unix::fs::symlink(dir.at("card"), dir.at("game/bin")).unwrap();
+        let e = disable(&mut manifest, 70).unwrap_err();
+        assert!(e.message().contains("is its SD card in?"), "{e}");
+        std::fs::remove_file(dir.at("game/bin")).unwrap();
+    }
+    assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
+    assert!(dir.manifest().entries.is_empty());
+    dir.assert_off("off"); // Engine.ini too
 }
 
 #[test]

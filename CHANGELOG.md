@@ -40,9 +40,12 @@ All notable changes to DeckyReshade, newest first.
   non-Steam shortcut to the same executable; the last one turned off removes them.
 - Turning ReShade or a RenoDX mod off in a running Unreal Engine game no longer leaves the HDR values in its
   `Engine.ini` for good: the panel asks to close the game first.
+- A game behind a link to an SD card, or alone on a drive, is no longer dropped from the list with the record of its files
+  while the card or the drive is out.
 - Turning ReShade off where the system does not let files be changed (an SD card that turned read-only) no longer drops
   the game from the list and calls the plugin's files yours: the message says what is left, and the next try finishes it.
 - Taking the SD card out right after turning ReShade off could leave the plugin's files in the game for good.
+- A game whose program folder was deleted can be turned off.
 - An `Engine.ini` that is a link is put back in the file it leads to.
 - Two games that share an engine-wide RenoDX mod can be turned on at the same time; one of them could fail while both
   downloaded the mod.

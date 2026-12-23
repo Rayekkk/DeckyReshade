@@ -89,8 +89,12 @@ Known differences from 1.1.0, not in the cases:
   folders and in ours; 1.1.0 made it a single comma, which ReShade reads as two folders.
 - A game set up with Engine.ini is not turned off while a process runs in its prefix; 1.1.0 put the original back, and the
   game wrote the plugin's values again when it exited.
+- A game's folder that is a link leading nowhere, or was the only one in a folder that is empty now, counts as out of
+  reach: the entry stays, and turning off is refused. In a library's `common` that is only so while the game's
+  `appmanifest` is there. 1.1.0 forgot the game.
 - A file that cannot be removed, read or put back when a game is turned off is a refusal that names it, and the entry
   stays, half off, for the next try or the next start; 1.1.0 named the file among those kept and forgot the game.
+- A game whose program folder was deleted is turned off; 1.1.0 refused it as out of reach.
 - An `Engine.ini` that is a link stays one, and the file it leads to gets its text back; 1.1.0 put a file in its place.
 - An app manifest whose appid has non-ASCII digits is skipped (1.1.0 read them as digits).
 - A `shortcuts.vdf` nested more than 900 levels deep is skipped (1.1.0 failed the library scan with RecursionError);
