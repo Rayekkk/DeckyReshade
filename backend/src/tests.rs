@@ -16,11 +16,13 @@ thread_local! {
     pub(crate) static SAVES: Cell<Option<usize>> = const { Cell::new(None) };
     /// The folders this thread put on the disk, and "" for each save of a list of games.
     pub(crate) static DISK: RefCell<Vec<PathBuf>> = const { RefCell::new(vec![]) };
+    /// How many more folders this thread puts on the disk before the disk fails.
+    pub(crate) static SYNCS: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 /// `Manifest::save` calls this first.
 pub(crate) fn on_save() {
-    on_sync(Path::new(""));
+    DISK.with_borrow_mut(|disk| disk.push(PathBuf::new()));
     assert_ne!(
         SAVES.replace(SAVES.get().and_then(|n| n.checked_sub(1))),
         Some(0),
@@ -29,8 +31,12 @@ pub(crate) fn on_save() {
 }
 
 /// `install::sync_folder` calls this first.
-pub(crate) fn on_sync(folder: &Path) {
+pub(crate) fn on_sync(folder: &Path) -> std::io::Result<()> {
     DISK.with_borrow_mut(|disk| disk.push(folder.to_owned()));
+    match SYNCS.replace(SYNCS.get().and_then(|n| n.checked_sub(1))) {
+        Some(0) => Err(std::io::Error::from_raw_os_error(5)), // EIO
+        _ => Ok(()),
+    }
 }
 
 /// What the call answers when the plugin is already stopping: no request is sent.

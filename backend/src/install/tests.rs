@@ -1999,6 +1999,196 @@ fn a_game_behind_a_link_or_on_an_unmounted_drive_is_not_a_deleted_one() {
     }
 }
 
+/// Ours brought by a switch to the bytes of the ReShade that was set aside.
+#[cfg(unix)]
+fn ours_became_the_users_build() -> (Dir, Manifest) {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.write("game/dxgi.dll", ANOTHER);
+    replace(&dir, &mut manifest).unwrap();
+    dir.write("src/dxgi.dll", ANOTHER);
+    assert_eq!(refresh(&mut manifest, |_| Ok(dir.sources())).updated, 1);
+    (dir, manifest)
+}
+
+/// What a turn-off that failed in part gave back is the user's, also with the bytes of ours.
+#[test]
+#[cfg(unix)]
+fn a_file_given_back_is_not_taken_out_by_the_next_try() {
+    if dk::fs::is_root() {
+        return; // root writes there
+    }
+    for start in [false, true] {
+        for users in [true, false] {
+            let at = format!("start {start}, users {users}");
+            let (dir, mut manifest) = match users {
+                true => ours_became_the_users_build(),
+                false => {
+                    let dir = Dir::new();
+                    let mut manifest = dir.manifest();
+                    dir.enable(&mut manifest).unwrap();
+                    (dir, manifest)
+                }
+            };
+            chmod(&dir.at("cfg"), 0o555).unwrap();
+            disable(&mut manifest, 70).unwrap_err();
+            chmod(&dir.at("cfg"), 0o755).unwrap();
+            if !users {
+                dir.write("game/dxgi.dll", "ReShade v1"); // the same build, put there after that
+            }
+            let dll = dir.read("game/dxgi.dll");
+            let mut manifest = dir.manifest();
+            match start {
+                true => assert_eq!(finish(&mut manifest), ["Game"], "{at}"),
+                false => assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0], "{at}"),
+            }
+            assert_eq!(dir.read("game/dxgi.dll"), dll, "{at}");
+            dir.remove("game/dxgi.dll");
+            dir.assert_off(&at);
+        }
+    }
+}
+
+/// A game half off can be turned on again, alone or with another entry for its folder, and off after that.
+#[test]
+#[cfg(unix)]
+fn a_game_left_half_off_can_be_turned_on_again() {
+    if dk::fs::is_root() {
+        return; // root writes there
+    }
+    for locked in ["cfg", "game"] {
+        for shared in [false, true] {
+            for (first, last) in [(70, 71), (71, 70)] {
+                let at = format!("{locked}, shared {shared}, {first} off first");
+                let dir = Dir::new();
+                let mut manifest = dir.manifest();
+                dir.write("game/dxgi.dll", ANOTHER);
+                replace(&dir, &mut manifest).unwrap();
+                if shared {
+                    shortcut(&dir, &mut manifest, false).unwrap();
+                }
+                chmod(&dir.at(locked), 0o555).unwrap();
+                let _ = disable(&mut manifest, 70); // with another entry nothing in the game's folder has to go
+                chmod(&dir.at(locked), 0o755).unwrap();
+                let mut manifest = dir.manifest();
+                replace(&dir, &mut manifest).unwrap();
+                assert_eq!(dir.read("game/dxgi.dll"), "ReShade v1", "{at}");
+                assert_eq!(dir.read(ANOTHER_BACKUP), ANOTHER, "{at}");
+                assert_eq!(disable(&mut manifest, first).unwrap(), [""; 0], "{at}");
+                assert_eq!(disable(&mut manifest, last).unwrap(), [""; 0], "{at}");
+                assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+                dir.remove("game/dxgi.dll");
+                dir.assert_off(&at);
+            }
+        }
+    }
+}
+
+/// The same when the turn-off is cut before any of its saves, and the next start goes on.
+#[test]
+#[cfg(unix)]
+fn a_file_given_back_is_not_taken_out_after_a_cut() {
+    use crate::tests::SAVES;
+    for save in 0.. {
+        let (dir, mut manifest) = ours_became_the_users_build();
+        SAVES.set(Some(save));
+        let off = std::panic::AssertUnwindSafe(|| disable(&mut manifest, 70));
+        let cut = std::panic::catch_unwind(off).is_err();
+        SAVES.set(None);
+        finish(&mut dir.manifest());
+        let _ = disable(&mut dir.manifest(), 70);
+        assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "save {save}");
+        dir.remove("game/dxgi.dll");
+        dir.assert_off(&format!("save {save}"));
+        if !cut {
+            assert_eq!(save, 3); // half off, ours out, out of the list
+            break;
+        }
+    }
+}
+
+/// A disk that fails to keep what was done: the game stays in the list with all of it, and the next try goes on.
+#[test]
+fn a_disk_that_fails_to_sync_keeps_the_game_in_the_list() {
+    use crate::tests::SYNCS;
+    for n in 0..3 {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.write("game/dxgi.dll", ANOTHER);
+        replace(&dir, &mut manifest).unwrap();
+        SYNCS.set(Some(n));
+        let e = disable(&mut manifest, 70).unwrap_err();
+        SYNCS.set(None);
+        assert!(e.message().contains("not fully turned off"), "{n}: {e}");
+        let entry = &dir.manifest().entries[&70];
+        assert_eq!(entry.files.is_empty(), n > 0, "{n}");
+        assert_eq!(entry.backups.is_empty(), n == 1, "{n}"); // 1 is the folder of Engine.ini
+        assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0], "{n}");
+        assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{n}");
+        dir.remove("game/dxgi.dll");
+        dir.assert_off(&format!("{n}"));
+    }
+}
+
+/// Engine.ini, or the whole prefix, behind a link to a drive that is out: nothing is made in its place, and the game
+/// stays in the list until it is back. Another entry for the folder is turned off as usual meanwhile.
+#[test]
+#[cfg(unix)]
+fn an_engine_ini_or_prefix_on_a_drive_that_is_out_waits_for_it() {
+    for (link, shared) in [("Engine.ini", false), ("Engine.ini", true), ("", false)] {
+        let at = format!("{link:?}, shared {shared}");
+        let dir = Dir::new();
+        std::fs::create_dir(dir.at("drive")).unwrap();
+        std::fs::rename(dir.at("cfg"), dir.at("drive/cfg")).unwrap();
+        match link {
+            "" => std::os::unix::fs::symlink(dir.at("drive/cfg"), dir.at("cfg")).unwrap(),
+            _ => {
+                std::fs::create_dir(dir.at("cfg")).unwrap();
+                let ini = dir.at("drive/cfg/Engine.ini");
+                std::os::unix::fs::symlink(ini, dir.at("cfg/Engine.ini")).unwrap();
+            }
+        }
+        dir.write("game/dxgi.dll", ANOTHER);
+        let mut manifest = dir.manifest();
+        replace(&dir, &mut manifest).unwrap();
+        if shared {
+            shortcut(&dir, &mut manifest, false).unwrap();
+        }
+        std::fs::rename(dir.at("drive"), dir.at("out")).unwrap();
+        std::fs::create_dir(dir.at("drive")).unwrap(); // its mount point
+        let e = disable(&mut manifest, 70).unwrap_err();
+        assert!(e.message().contains("is its drive in?"), "{at}: {e}");
+        assert_eq!(dir.files("drive"), [""; 0], "{at}");
+        if shared {
+            assert_eq!(disable(&mut manifest, 71).unwrap(), [""; 0], "{at}");
+        }
+        assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+        std::fs::remove_dir(dir.at("drive")).unwrap();
+        std::fs::rename(dir.at("out"), dir.at("drive")).unwrap();
+        assert_eq!(finish(&mut dir.manifest()), ["Game"], "{at}");
+        assert_eq!(dir.read("cfg/Engine.ini"), "[Core]\r\na=1\r\n", "{at}");
+        dir.remove("game/dxgi.dll");
+        dir.assert_off(&at);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_wine_setting_on_a_card_that_is_out_waits_for_it() {
+    let (steam, card, mut manifest) = on_a_card();
+    let (prefix, out) = (card.join("steamapps/compatdata/70"), steam.home.join("out"));
+    std::fs::rename(&prefix, &out).unwrap();
+    std::os::unix::fs::symlink(steam.home.join("nowhere"), &prefix).unwrap();
+    let e = disable(&mut manifest, 70).unwrap_err();
+    assert!(e.message().contains("prefix is not available"), "{e}");
+    assert!(manifest.entries[&70].enabled_at.is_some());
+    std::fs::remove_file(&prefix).unwrap();
+    std::fs::rename(&out, &prefix).unwrap();
+    assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
+    let reg = std::fs::read(prefix.join("pfx/user.reg")).unwrap();
+    assert!(!String::from_utf8_lossy(&reg).contains("opengl32"));
+}
+
 /// Two switches in a row that a full disk stops at the same step, any of them: our DLL is still known as ours.
 #[test]
 #[cfg(unix)]

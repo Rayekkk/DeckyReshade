@@ -600,7 +600,7 @@ fn a_panic_while_the_plugin_starts_does_not_leave_the_panel_waiting() {
             Ok(Value::Null)
         })
     };
-    SAVES.set(Some(1));
+    SAVES.set(Some(2)); // the last one
     start();
     SAVES.set(None);
     check_after(&rig, "start");

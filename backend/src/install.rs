@@ -119,11 +119,23 @@ fn digest(path: &Path) -> Result<Option<String>, Error> {
 
 /// What was taken out of or renamed in a folder is on its disk before the list forgets it: the game may be on another
 /// disk than the list.
-fn sync_folder(folder: &Path) {
+fn sync_folder(folder: &Path) -> Result<(), Error> {
     #[cfg(test)]
-    crate::tests::on_sync(folder);
-    // only a try: not every file system can, and Windows opens no folder
-    let _ = std::fs::File::open(folder).and_then(|folder| folder.sync_all());
+    crate::tests::on_sync(folder)?;
+    let Ok(folder) = std::fs::File::open(folder) else {
+        return Ok(()); // not there; and Windows opens no folder
+    };
+    use std::io::ErrorKind::{InvalidInput, Unsupported};
+    match folder.sync_all() {
+        Err(e) if !matches!(e.kind(), InvalidInput | Unsupported) => Err(e.into()),
+        _ => Ok(()), // not every file system can
+    }
+}
+
+/// Whether a path goes through a link that leads nowhere: what it led to can be on a drive that is out.
+fn dead_link(path: &Path) -> bool {
+    let nearest = path.ancestors().find(|p| lexists(p));
+    nearest.is_some_and(|p| !p.exists())
 }
 
 /// The version in a ReShade DLL of any origin (its log line; empty when it has none), `None` for another file.
@@ -1183,6 +1195,9 @@ fn undo_engine_ini(entry: &mut Entry, kept: &mut Vec<String>) -> Result<(), Erro
         return Ok(());
     };
     let (file, backup) = (path(&ini.path), backup_of(&ini.path));
+    if dead_link(&file) {
+        return Err(Error::refusal("its link leads nowhere (is its drive in?)"));
+    }
     if file.is_dir() {
         kept.push(ENGINE_INI.into()); // the user's, and the original stays beside it
         entry.engine_ini = None;
@@ -1223,7 +1238,7 @@ fn undo_engine_ini(entry: &mut Entry, kept: &mut Vec<String>) -> Result<(), Erro
         chmod(&file, 0o644)?;
         std::fs::remove_file(&file)?;
     }
-    sync_folder(&path(&dirname(&ini.path)));
+    sync_folder(&path(&dirname(&ini.path)))?;
     entry.engine_ini = None;
     Ok(())
 }
@@ -1403,6 +1418,11 @@ fn turn_off(
         if prefix_in_use(&wine.prefix) {
             return Err(Error::refusal(CLOSE_FIRST));
         }
+        if dead_link(&path(&wine.prefix)) {
+            return Err(Error::refusal(
+                "the game's Wine prefix is not available (is its SD card in?); nothing was changed",
+            ));
+        }
         remove_dll_override(&wine.prefix, &wine.exe, &wine.dll)
             .map_err(|e| wrap("could not change the game's Wine settings", e))?;
         entry.wine = None;
@@ -1423,22 +1443,39 @@ fn turn_off(
     let again = again.filter(|setup| setup.target() == entry.target_dir && !backups.is_empty());
     let held = again.map(|setup| (setup, std::mem::take(&mut backups)));
     hand_over(manifest, appid, &entry, &mut files, &mut backups);
+    // from here on the entry has only what is left to do: a name that is done can be a file of the user's the next time
+    entry.files = files;
+    entry.backups = backups.clone();
+    let aside = held.iter().flat_map(|(_, held)| held.clone());
+    entry.backups.extend(aside);
+    let on_disk = || {
+        sync_folder(&folder)?;
+        if reachable && !folder.is_dir() {
+            return Err(Error::refusal("not available any more")); // its card was taken out meanwhile
+        }
+        Ok(())
+    };
     let mut failed = vec![];
-    take_out(&entry, &files, &mut kept, &mut failed);
-    put_back(&folder, &backups, &mut kept, &mut failed);
-    if let Err(e) = undo_engine_ini(&mut entry, &mut kept) {
-        failed.push(format!("{ENGINE_INI}: {}", e.shown()));
-    }
-    if reachable && !folder.is_dir() {
-        failed.push("the game's folder is not available any more".into()); // its card was taken out meanwhile
+    let mut done = || -> Result<(), Error> {
+        let out = take_out(&entry, &mut kept, &mut failed);
+        on_disk()?;
+        entry.files.retain(|name, _| !out.contains(name));
+        entry.replacing.retain(|name, _| !out.contains(name));
+        if !backups.is_empty() {
+            let _ = manifest.record(appid, &mut entry); // before the user's files are in the place of ours
+        }
+        let back = put_back(&folder, &backups, &mut kept, &mut failed);
+        if let Err(e) = undo_engine_ini(&mut entry, &mut kept) {
+            failed.push(format!("{ENGINE_INI}: {}", e.shown()));
+        }
+        on_disk()?;
+        entry.backups.retain(|name, _| !back.contains(name));
+        Ok(())
+    };
+    if let Err(e) = done() {
+        failed.push(format!("the game's folder: {}", e.shown()));
     }
     if !failed.is_empty() {
-        // what is done already is passed over the next time
-        entry.files = files;
-        entry.backups = backups;
-        entry
-            .backups
-            .extend(held.into_iter().flat_map(|(_, held)| held));
         if let Err(e) = manifest.record(appid, &mut entry) {
             error!("disable {appid}: {}", e.message()); // the list on the disk has more to undo, not less
         }
@@ -1448,7 +1485,6 @@ fn turn_off(
             failed.join("; ")
         )));
     }
-    sync_folder(&folder);
     if let Some((setup, held)) = held {
         let mut next = Entry::new(&setup.game.name, &entry.target_dir);
         next.exe = setup.exe.to_owned();
@@ -1465,10 +1501,11 @@ fn turn_off(
     Ok(kept)
 }
 
-/// Deletes those of `files` that are still what we wrote.
+/// Deletes those of the entry's files that are still what we wrote. Returns the names that are done.
 /// `failed`: those the system did not let go, with its reason.
-fn take_out(entry: &Entry, files: &Files, kept: &mut Vec<String>, failed: &mut Vec<String>) {
-    for name in files.keys() {
+fn take_out(entry: &Entry, kept: &mut Vec<String>, failed: &mut Vec<String>) -> Vec<String> {
+    let mut out = vec![];
+    for name in entry.files.keys() {
         let file = path(&entry.target_dir).join(name);
         let taken = || -> Result<bool, Error> {
             let Some(current) = digest(&file)? else {
@@ -1481,16 +1518,23 @@ fn take_out(entry: &Entry, files: &Files, kept: &mut Vec<String>, failed: &mut V
             Ok(entry.backups.get(name) == Some(&current)) // the game's own is back: `put_back` sees to it
         };
         match taken() {
-            Ok(true) => {}
+            Ok(true) => out.push(name.clone()),
             Ok(false) => kept.push(name.clone()),
             Err(e) => failed.push(format!("{name}: {}", e.shown())),
         }
     }
+    out
 }
 
-/// Puts back what was set aside, where the place is free.
+/// Puts back what was set aside, where the place is free. Returns the names that are done.
 /// `failed`: those the system did not let back, with its reason.
-fn put_back(folder: &Path, backups: &Files, kept: &mut Vec<String>, failed: &mut Vec<String>) {
+fn put_back(
+    folder: &Path,
+    backups: &Files,
+    kept: &mut Vec<String>,
+    failed: &mut Vec<String>,
+) -> Vec<String> {
+    let mut back = vec![];
     for (name, sha256) in backups {
         let file = folder.join(name);
         let backup = folder.join(format!("{name}{BACKUP}"));
@@ -1509,11 +1553,12 @@ fn put_back(folder: &Path, backups: &Files, kept: &mut Vec<String>, failed: &mut
             Ok(own)
         };
         match done() {
-            Ok(true) => {}
+            Ok(true) => back.push(name.clone()),
             Ok(false) => kept.push(format!("{name}{BACKUP}")),
             Err(e) => failed.push(format!("{name}{BACKUP}: {}", e.shown())),
         }
     }
+    back
 }
 
 /// Whether a file that was there before this game was turned on is another entry's, so ours and not the user's.
@@ -1523,7 +1568,7 @@ fn another_put(manifest: &Manifest, appid: u64, target_dir: &str, name: &str) ->
 }
 
 /// Files another entry for the same folder also uses (a Steam game and a shortcut to its executable) stay, and become
-/// that entry's: the last one turned off removes them and puts back what was set aside.
+/// that entry's: the last one turned off removes them and puts back what was set aside. One that is half off uses none.
 fn hand_over(
     manifest: &mut Manifest,
     appid: u64,
@@ -1534,7 +1579,7 @@ fn hand_over(
     let target_dir = &entry.target_dir;
     let folder = path(target_dir);
     let others = manifest.entries.iter_mut();
-    let here = |e: &Entry| same_folder(&e.target_dir, target_dir);
+    let here = |e: &Entry| e.enabled_at.is_some() && same_folder(&e.target_dir, target_dir);
     for (_, other) in others.filter(|(id, e)| **id != appid && here(e)) {
         files.retain(|name, sha256| {
             let used = other.theirs.contains(name)
