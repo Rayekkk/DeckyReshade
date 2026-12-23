@@ -2,6 +2,9 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
+// rollup's TypeScript plugin drops tsconfig's files outside src/, so the build finds these globals only from here.
+/// <reference path="../node_modules/@rayek/deckykit/frontend/steam.d.ts" />
+
 // The panel: the setup wizard until ReShade is in place, then a main list of pages (UI.md §1 level B), About last.
 import { definePlugin, useQuickAccessVisible } from "@decky/api";
 import { Field, PanelSection, PanelSectionRow, Spinner, staticClasses } from "@decky/ui";
