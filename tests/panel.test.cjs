@@ -817,6 +817,7 @@ test('shader packages and build settings send what was switched; a required pack
   await settle();
   click(h.render(), '‹ ReShade');
   find(h.render(), 'Field', 'ReShade version').props.onActivate();
+  assert.match(find(h.render(), 'ToggleField', 'Add-on build').props.description, /^For every game\..*do not work in any game/);
   find(h.render(), 'ToggleField', 'Add-on build').props.onChange(false);
   assert.deepEqual(h.respond('set_setting', ok(s)).args, ['addon', false]);
   await settle();

@@ -84,7 +84,7 @@ export const ReshadePage: FC<{ state: State; working: boolean; run: Run }> = ({ 
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField label="Add-on build" checked={settings.addon} disabled={working}
-            description="Needed for AutoHDR, RenoDX and depth add-ons. ReShade turns this build off in online games; use the standard build there."
+            description="For every game. AutoHDR, RenoDX and depth add-ons need it: while it is off, they do not work in any game. ReShade itself turns add-ons off in online games."
             onChange={on => run(() => setSetting("addon", on))} />
         </PanelSectionRow>
       </PanelSection>

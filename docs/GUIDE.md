@@ -116,7 +116,8 @@ The standard effects and SweetFX come with setup. Any package from ReShade's own
   itself; reshade.me is checked when Decky starts, at most once a day, and a newer ReShade there is announced until a
   DeckyReshade update brings it. A fixed version stays until you change it (6.5.1 is the one to try when
   a DXVK HDR game breaks ReShade's menu).
-- **Add-on build**: needed for AutoHDR, RenoDX and depth add-ons.
+- **Add-on build**: needed for AutoHDR, RenoDX and depth add-ons. The switch is for every game: while it is off, they do
+  not work in any. A game you change meanwhile loses its AutoHDR or RenoDX choice; the others get HDR back with the build.
 - **Use launch options** (off by default): see below.
 - **RenoDX mod list**: refresh it by hand.
 
