@@ -810,6 +810,44 @@ test('turning ReShade off in all games asks first, goes on past a refusal and sa
   assert.ok(!button(tree, 'Turn off ReShade in all games').props.disabled, 'done');
 });
 
+test('a change that still runs when the menu is opened again is waited for, and its end is shown', async () => {
+  const off = { enabled: false, api: null, renodx: { installed: '', auto: '', mod: null } };
+  for (const why of ['', 'Close the game first.']) {
+    const h = panel();
+    h.running = { appid: 80 };
+    const page = async (tree, info) => {
+      find(tree, 'Field', 'This game: Hades').props.onActivate();
+      h.render();
+      h.respond('get_game', gameInfo(info));
+      await settle();
+      return h.render();
+    };
+    const toggle = tree => find(tree, 'ToggleField', 'ReShade in this game').props;
+    let tree = await page(await open(h, state()), off);
+    toggle(tree).onChange(true);
+    await settle();
+    h.unmount();  // the user closes the menu
+    tree = await page(await open(h, state()), off);
+    assert.ok(toggle(tree).disabled, 'not twice');
+    const now = gameInfo(why ? off : { ...off, enabled: true, api: 'dxgi' });
+    h.respond('enable_game', why ? { ok: false, error: why } : { ok: true });
+    await settle();
+    h.respond('get_game', now);  // asked by the closed page
+    h.respond('get_state', ok(state()));
+    await settle();
+    h.respond('get_state', ok(state()));  // and this
+    h.render();
+    h.respond('get_game', now);  // the open one loads again
+    await settle();
+    tree = h.render();
+    assert.deepEqual([toggle(tree).checked, !!toggle(tree).disabled], [!why, false]);
+    assert.equal(!!find(tree, 'Field', 'Could not complete'), !!why, 'the reason is on the page');
+    // the next opening waits for nothing
+    tree = await page(await open(h, state()), off);
+    assert.ok(!toggle(tree).disabled);
+  }
+});
+
 test('a game set up that is not in the library now has its name, the reason and a way to turn it off', async () => {
   const h = panel();
   const card = { ...state().enabled[0], appid: 90, name: 'On a card' };

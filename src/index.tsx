@@ -40,6 +40,7 @@ const Content: FC = () => {
   const [error, setError] = useState("");
   const [failure, setFailure] = useState("");  // the last refused action, until the next action or page (UI.md §5)
   const [busy, setBusy] = useState(false);
+  const [applied, setApplied] = useState(0);  // counts changes that ended after the menu was opened again
   const [page, setPageRaw] = useState<Page | null>((resumed?.page as Page | null) ?? null);
   const [gameId, setGameId] = useState<number | null>(resumed?.gameId ?? null);
   const [gameFromList, setGameFromList] = useState(resumed?.gameFromList ?? false); // opened from Games (else main)
@@ -82,6 +83,14 @@ const Content: FC = () => {
     setBusy(false);
     return r;
   };
+  // a game changed before the menu was closed and opened again: wait for it, then show how it ended
+  const followApplying = async () => {
+    setBusy(true);
+    while (panel.applying) setFailure(await panel.applying);  // more than one: turning off in all games
+    await refresh();
+    setApplied(n => n + 1);
+    setBusy(false);
+  };
   // a choice made in a dropdown menu, which Decky unmounts the panel for: run here, also when made meanwhile
   useEffect(() => {
     const listener = (call: Parameters<Run>[0]) => void run(call);
@@ -89,6 +98,7 @@ const Content: FC = () => {
     const waiting = panel.later;
     panel.later = null;
     if (waiting) listener(waiting);
+    else if (panel.applying) void followApplying();
     return () => { if (panel.onRun === listener) panel.onRun = null; };
   }, []);
 
@@ -207,7 +217,7 @@ const Content: FC = () => {
       <PageShell onBack={up}>
         <PageHeader title={game?.name ?? gone?.name ?? "Game"} back={gameFromList ? "Games" : "ReShade"} onBack={up} focus={visible} />
         {status}
-        {game ? <GamePage key={game.appid} game={game} state={state} working={working} setBusy={setBusy} refresh={refresh}
+        {game ? <GamePage key={`${game.appid}-${applied}`} game={game} state={state} working={working} setBusy={setBusy} refresh={refresh}
           fail={setFailure} />
           : <PanelSection>
             {!state.scanned ? infoRow("Scanning your library…", "Its page opens when the game is found.")

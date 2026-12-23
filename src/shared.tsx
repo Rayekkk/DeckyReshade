@@ -23,6 +23,7 @@ export const panel = {
   nav: null as { page: string | null; gameId: number | null; gameFromList: boolean } | null, resume: false,
   drafts: {} as Record<number, Choice>,
   pick: null as { appid: number; choice: Choice } | null, onPick: null as (() => void) | null,
+  applying: null as Promise<string> | null, // the change of a game still running, also after the QAM was closed
   later: null as Later | null, onRun: null as ((call: Later) => void) | null,
 };
 type Later = () => Promise<Result<State>>;
@@ -98,8 +99,12 @@ export const copyLaunchOptions = async (name: string, api: string) => {
 
 // Turn ReShade on or off for one game. Returns why it failed (also shown as a toast titled with the game), "" when
 // it worked.
-export const applyGame = async (appid: number, name: string, on: boolean, exe = "", api = "", autohdr = false,
-  renodx = "", replace = false) => {
+export const applyGame = (...change: Parameters<typeof changeGame>) => {
+  const running = changeGame(...change).finally(() => { if (panel.applying === running) panel.applying = null; });
+  return panel.applying = running;
+};
+const changeGame = async (appid: number, name: string, on: boolean, exe = "", api = "", autohdr = false,
+  renodx = "", replace = false): Promise<string> => {
   const res = await settle(on ? enableGame(appid, exe, api, autohdr, renodx, replace) : disableGame(appid));
   if (!res.ok) {
     notify(name, res.error ?? "Failed");
