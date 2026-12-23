@@ -174,8 +174,14 @@ pub fn others(
 
 /// Every game set up in that folder: a Steam game and a shortcut to its executable share their files.
 pub fn of_folder(manifest: &Manifest, folder: &str) -> Vec<Entry> {
-    let here = |e: &&Entry| e.target_dir == folder;
+    let here = |e: &&Entry| same_folder(&e.target_dir, folder);
     manifest.entries.values().filter(here).cloned().collect()
+}
+
+/// Whether two paths lead to one folder: a library or a shortcut can go through a link.
+fn same_folder(a: &str, b: &str) -> bool {
+    let real = |folder: &str| dk::fs::realpath(&absolute(path(folder)));
+    a == b || real(a) == real(b)
 }
 
 /// Those of them for a program of the same bitness: the others' files do not work in it.
@@ -247,10 +253,10 @@ pub fn check_dll(
     let there = of_folder(manifest, target);
     // this game's own file goes when it is turned off, unless the folder's other entry has it in use for another bitness
     let own = manifest.entries.get(&appid);
-    let own = own.is_some_and(|e| e.target_dir == target && e.wrote(&dll, &digest));
+    let own = own.is_some_and(|e| same_folder(&e.target_dir, target) && e.wrote(&dll, &digest));
     let stays = manifest.entries.iter().any(|(id, e)| {
         *id != appid
-            && e.target_dir == target
+            && same_folder(&e.target_dir, target)
             && e.bits != bits
             && (e.files.contains_key(&dll) || e.theirs.contains(&dll))
     });
@@ -1499,7 +1505,7 @@ fn put_back(folder: &Path, backups: &Files, kept: &mut Vec<String>, failed: &mut
 /// Whether a file that was there before this game was turned on is another entry's, so ours and not the user's.
 fn another_put(manifest: &Manifest, appid: u64, target_dir: &str, name: &str) -> bool {
     let mut others = manifest.entries.iter().filter(|(id, _)| **id != appid);
-    others.any(|(_, other)| other.target_dir == target_dir && other.files.contains_key(name))
+    others.any(|(_, o)| o.files.contains_key(name) && same_folder(&o.target_dir, target_dir))
 }
 
 /// Files another entry for the same folder also uses (a Steam game and a shortcut to its executable) stay, and become
@@ -1514,7 +1520,8 @@ fn hand_over(
     let target_dir = &entry.target_dir;
     let folder = path(target_dir);
     let others = manifest.entries.iter_mut();
-    for (_, other) in others.filter(|(id, e)| **id != appid && e.target_dir == *target_dir) {
+    let here = |e: &Entry| same_folder(&e.target_dir, target_dir);
+    for (_, other) in others.filter(|(id, e)| **id != appid && here(e)) {
         files.retain(|name, sha256| {
             let used = other.theirs.contains(name)
                 || other.files.contains_key(name)

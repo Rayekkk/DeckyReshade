@@ -2052,6 +2052,29 @@ fn a_folder_is_on_the_disk_before_its_game_leaves_the_list() {
     assert_eq!(disk[disk.len() - 3..], last);
 }
 
+/// Two entries that reach one folder by different paths share its files too.
+#[test]
+#[cfg(unix)]
+fn entries_that_reach_a_folder_through_a_link_share_its_files() {
+    for (first, last) in [(70, 71), (71, 70)] {
+        let dir = Dir::new();
+        std::os::unix::fs::symlink(dir.at("game"), dir.at("link")).unwrap();
+        let mut manifest = dir.manifest();
+        dir.write("game/dxgi.dll", ANOTHER);
+        replace(&dir, &mut manifest).unwrap();
+        dir.enable_as(&mut manifest, &dir.game(71, "link"), |s| {
+            s.engine_ini = None
+        })
+        .unwrap();
+        assert_eq!(disable(&mut manifest, first).unwrap(), [""; 0]);
+        assert_eq!(dir.read("game/dxgi.dll"), "ReShade v1", "{first} off");
+        assert_eq!(disable(&mut manifest, last).unwrap(), [""; 0]);
+        assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{last} off");
+        dir.remove("game/dxgi.dll");
+        dir.assert_off("both off");
+    }
+}
+
 #[test]
 #[cfg(unix)]
 fn a_linked_engine_ini_comes_back_where_the_link_leads() {
