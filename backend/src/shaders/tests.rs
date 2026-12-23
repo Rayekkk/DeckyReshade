@@ -297,6 +297,26 @@ fn an_install_cut_off_while_its_files_move_in_is_finished() {
     }
 }
 
+/// A start could not finish the install and left its folder; then the package is turned off.
+#[test]
+fn a_package_turned_off_does_not_come_back_at_a_start() {
+    for listed in [json!({}), json!({"one": ["Shaders/a.fx"]})] {
+        let dir = Scratch::new("left-part");
+        let root = &dir.0;
+        save_index(root, &super::Index::deserialize(&listed).unwrap()).unwrap();
+        for name in ["files/Shaders/a.fx", "files/Shaders/b.fx"] {
+            dir.file(&format!(".one.part/{name}"), "2");
+        }
+        let files = json!(["Shaders/a.fx", "Shaders/b.fx"]).to_string();
+        dir.file(".one.part/unpacked.json", files);
+        remove(root, "one").unwrap();
+        assert!(!root.join(".one.part").exists(), "{listed}");
+        finish(&root.join(".one.part")).unwrap();
+        assert!(installed(root).is_empty(), "{listed}");
+        assert!(!root.join("Shaders/a.fx").exists(), "{listed}");
+    }
+}
+
 // ---- generated files ----
 
 use crate::tests::{Scratch, any_json, cases, stopped};

@@ -444,6 +444,14 @@ fn drop_files(root: &Path, files: &BTreeSet<String>, index: &Index) {
 }
 
 pub fn remove(root: &Path, id: &str) -> Result<(), Error> {
+    let part = root.join(format!(".{id}.part"));
+    // left by an install that could not be finished: the next start would put the package back
+    if let Err(e) = std::fs::remove_file(part.join(UNPACKED))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e.into());
+    }
+    let _ = std::fs::remove_dir_all(part); // the rest installs nothing
     let mut index = load_index(root);
     let Some(files) = index.shift_remove(id) else {
         return Ok(());
