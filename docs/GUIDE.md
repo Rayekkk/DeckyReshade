@@ -131,7 +131,8 @@ their executable alone; it is made the first time you turn ReShade on and taken 
 and to be closed at the time.
 
 If ReShade does not start in a game this way (for example with `PROTON_USE_WINED3D=1` or your own `dxgi=b`), turn
-on **Use launch options**: the plugin then changes nothing outside the game folder, and you add a line such as
+on **Use launch options**: games you turn on then get no Wine setting (outside the game folder only an `Engine.ini` is
+changed, for an Unreal Engine game whose RenoDX mod asks for it), and you add a line such as
 `WINEDLLOVERRIDES="d3dcompiler_47=n,b;dxgi=n,b" %command%` to the game's launch options. Turning a game on copies
 its line, and **Copy launch options** on the game's page copies it again.
 

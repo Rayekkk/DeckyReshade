@@ -74,6 +74,8 @@ All notable changes to DeckyReshade, newest first.
   line with an unusual character there or in `Engine.ini`.
 - The text of **Use the RenoDX mod** no longer says that turning the mod off resets Upgrade Path; only `Engine.ini` is
   put back.
+- The text of **Use launch options** no longer says that nothing changes outside the game folder: a RenoDX mod for an
+  Unreal Engine game can still change its `Engine.ini`.
 
 **Settings**
 

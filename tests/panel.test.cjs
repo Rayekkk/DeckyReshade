@@ -825,6 +825,13 @@ test('shader packages and build settings send what was switched; a required pack
   assert.deepEqual(h.respond('set_setting', ok(s)).args, ['use_launch_options', true]);
 });
 
+test('Use launch options says what still changes outside the game folder', async () => {
+  const h = panel();
+  const tree = await open(h, state({ settings: { ...state().settings, use_launch_options: true } }));
+  find(tree, 'Field', 'ReShade version').props.onActivate();
+  assert.match(find(h.render(), 'ToggleField', 'Use launch options').props.description, /outside the game folder only Engine\.ini is changed/);
+});
+
 test('a required shader package that is missing can be installed, and then stays', async () => {
   const h = panel();
   const packages = [{ id: 'base', name: 'base', description: '', default: true, required: true }];
