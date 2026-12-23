@@ -555,6 +555,12 @@ fn the_page_shows_the_picked_mod_with_its_author_and_source() {
         });
         assert_eq!(page["renodx"]["mod"], shown, "{exe}");
     }
+    // a picked mod that has left the list: the matched one, and none when nothing matches
+    let shown = || rig.call("get_game", json!([10, "", "Gone"]))["renodx"]["mod"].clone();
+    assert_eq!(shown(), Value::Null);
+    let alpha = rig.reshade.renodx.borrow().mods[0].clone();
+    rig.reshade.renodx_match.borrow_mut().insert(10, alpha);
+    assert_eq!(shown()["name"], "Alpha");
 }
 
 #[test]

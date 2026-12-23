@@ -100,7 +100,7 @@ impl Reshade {
         let list = self.renodx.borrow();
         let shown_mod = match (installed, renodx.as_str()) {
             ("", "") => auto.as_ref(),
-            ("", picked) => list.find(picked),
+            ("", picked) => list.find(picked).or(auto.as_ref()), // gone from the list since it was picked
             (installed, _) => list.find(installed),
         };
         let mut answer = json!({

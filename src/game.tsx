@@ -86,7 +86,8 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
       setInfo(next);
       if (next.ok) {
         setApi(next.enabled ? next.api ?? null : keepApi ? draft.api ?? null : null);
-        setRenodx(next.renodx?.installed || renodxName || next.renodx?.auto || "");
+        // the mod shown: the one asked for, or the matched one when that has left the list
+        setRenodx(next.renodx?.installed || next.renodx?.mod?.name || "");
       }
       setLoading(false);
     }, [game.appid]);
@@ -143,10 +144,9 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
       // the line to paste changes only with the API: copied when it is new to this game
       if (!why && on && state.settings.use_launch_options && (!info.enabled || info.api !== chosen))
         await copyLaunchOptions(game.name, chosen);
-      // refused or turned off: the page keeps the API and mod picked, so the next try or turn on uses the same
-      const keep = !!why || !on;
       if (!why && !on && effective === detected) setApi(null); // found by itself: "Auto" again
-      await load(exe, keep ? change.renodx || renodx : "", keep);
+      // the mod picked stays; the API too when refused or turned off, so the next try or turn on uses the same
+      await load(exe, change.renodx || renodx, !!why || !on);
       setBusy(false);
       refresh();
     };

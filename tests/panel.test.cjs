@@ -421,12 +421,39 @@ test('turning ReShade off keeps the API and the mod on the page, and turns no HD
   assert.equal(find(tree, 'ToggleField', 'Use the RenoDX mod').props.checked, false);
   await toggle(true);
   assert.deepEqual(last('enable_game'), [80, 'GoW.exe', 'd3d11', false, '', false]);
+  // on again: still the mod picked by hand, not the matched one, also for its switch
+  assert.deepEqual(last('get_game'), [80, 'GoW.exe', 'Picked']);
+  tree = await shown({ ...on, renodx: { installed: '', auto: 'Matched', mod: picked } });
+  find(tree, 'ToggleField', 'Use the RenoDX mod').props.onChange(true);
+  await settle();
+  assert.deepEqual(last('enable_game'), [80, 'GoW.exe', 'd3d11', false, 'Picked', false]);
+  h.respond('enable_game', { ok: true });
+  await settle();
   // the API it was on with is the one found: "Auto" again, so another executable gets its own
   await shown({ ...on, api: 'dxgi', autohdr: true, renodx: { installed: '', auto: '', mod: null } });
   await toggle(false);
   tree = await shown({ ...off, renodx: { installed: '', auto: '', mod: null } });
   assert.equal(find(tree, 'DropdownItem', 'Graphics API').props.selectedOption, 'auto');
   assert.equal(find(tree, 'ToggleField', 'AutoHDR').props.checked, false);
+});
+
+test('a mod that has left the RenoDX list gives way to the matched one when ReShade is turned off', async () => {
+  const h = panel();
+  h.running = { appid: 80 };
+  const matched = { ...mod, name: 'Matched' };
+  find(await open(h, state()), 'Field', 'This game: Hades').props.onActivate();
+  h.render();
+  h.respond('get_game', gameInfo({ renodx: { installed: 'Gone', auto: 'Matched', mod: null } }));
+  await settle();
+  find(h.render(), 'ToggleField', 'ReShade in this game').props.onChange(false);
+  await settle();
+  h.respond('disable_game', { ok: true, kept: [] });
+  await settle();
+  h.respond('get_game', gameInfo({ enabled: false, api: null, renodx: { installed: '', auto: 'Matched', mod: matched } }));
+  await settle();
+  find(h.render(), 'ToggleField', 'Use the RenoDX mod').props.onChange(true);
+  await settle();
+  assert.equal(h.calls.filter(c => c.name === 'enable_game').at(-1).args[4], 'Matched');
 });
 
 test('AutoHDR turned on while ReShade is off turns both on; refused, the page keeps what was picked', async () => {
