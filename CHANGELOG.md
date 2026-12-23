@@ -53,14 +53,11 @@ All notable changes to DeckyReshade, newest first.
 
 **Games**
 
-- Turning ReShade on that fails halfway (a full SD card, a read error) no longer leaves the game shown as on with part
-  of its files: the files are taken out again, and the game's own `d3dcompiler_47.dll` and `Engine.ini` are put back.
-  The same happens at the next start when Decky stopped or the device lost power meanwhile.
+- Turning ReShade on that fails or is cut off halfway no longer leaves part of its files or its Wine setting in the game:
+  everything is put back, at the latest at the next start.
 - A DLL could be left empty after a power loss right after turning ReShade on.
 - A switch of the ReShade version that is cut off (a full disk, a power loss) no longer leaves its DLL in a game's folder
   for good, without later updates and even after ReShade is turned off there.
-- The Wine setting of an OpenGL or DirectX 10 game no longer stays behind for good when turning ReShade on is cut off
-  right after the setting was made.
 - Turning ReShade off no longer deletes a DLL that was in the game folder before and is the same as the plugin's; it
   stays, and the message names it.
 - Switching the ReShade version tells which games could not be updated (a full disk, an SD card that is out) instead of
@@ -71,9 +68,8 @@ All notable changes to DeckyReshade, newest first.
   `Engine.ini` for good: the panel asks to close the game first.
 - A game behind a link to an SD card, or alone on a drive, is no longer dropped from the list with the record of its files
   while the card or the drive is out.
-- Turning ReShade off where the system does not let files be changed (an SD card that turned read-only) no longer drops
-  the game from the list and calls the plugin's files yours: the message says what is left, and the next try finishes it.
-- Taking the SD card out right after turning ReShade off could leave the plugin's files in the game for good.
+- Turning ReShade off on an SD card that is taken out or turned read-only no longer leaves the plugin's files there for
+  good; the message says what is left, and the next try finishes it.
 - A game whose program folder was deleted can be turned off.
 - A game with ReShade that is not in the library, because its SD card is out or it was removed from Steam, has its own
   page: it says so and can turn ReShade off there. Before, only turning ReShade off in all games could do that.
@@ -87,10 +83,8 @@ All notable changes to DeckyReshade, newest first.
   downloaded the mod.
 - A RenoDX mod that is updated while it is being copied to another game is still recognized as the plugin's when
   ReShade is turned off there.
-- Turning AutoHDR or a RenoDX mod on while ReShade switches to the standard build is refused instead of setting the game
-  up with a mod that cannot load.
-- Switching the add-on build back while the first switch still runs no longer leaves the panel showing the other build
-  than games use.
+- Changing the add-on build while another switch runs no longer leaves the panel showing another build than games use, or
+  a game with a mod that cannot load.
 - A Steam game with a quote or a backslash in its name is in the list, under its correct name.
 - Turning ReShade on no longer breaks a shader folder with a comma in its name in a game's `ReShade.ini`, or splits a
   line with an unusual character there or in `Engine.ini`.

@@ -89,6 +89,11 @@ Known differences from 1.1.0, not in the cases:
 - A start checks for a new ReShade after the library scan, so a game that moved gets it too; 1.1.0 started both at once.
 - With "latest", a start moves the games to a newer ReShade the plugin knows even when reshade.me was asked less than a day
   ago; 1.1.0 waited for the day to end. `recovered` has a fixed version because of it.
+- With no list of games that can be read, a start does not check for a new ReShade; 1.1.0 did, and cleared the message.
+- A start finishes a switch of the build or version that was cut off after its setting was saved, and the install of a
+  shader package cut off while its files were moved in; 1.1.0 left both as they were.
+- `enable_game` is refused when the game was turned on, off or changed while the call waited for its download; 1.1.0 put
+  its own choice over the newer one.
 - The message after a switch that did not reach every game also mentions AutoHDR and RenoDX, and the one about a session
   without HDR a screen that has none.
 - A comma in a folder name in the search paths of `ReShade.ini` stays written as `,,`, as ReShade does it, in the user's
