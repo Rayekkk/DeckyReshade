@@ -282,6 +282,24 @@ fn a_list_that_is_odd_but_whole_is_read() {
     assert_eq!(Manifest::open(path).problem, "");
 }
 
+/// A number that is negative or not whole is no count of sessions; it costs only itself.
+#[test]
+fn only_a_whole_number_counts_sessions() {
+    for (saved, read) in [
+        (json!(0), Some(0)),
+        (json!(2.0), Some(2)),
+        (json!(-1), None),
+        (json!(-2.0), None),
+        (json!(1.5), None),
+    ] {
+        let dir = Scratch::new("missed");
+        let list = with("70", "missed", saved.clone());
+        let manifest = Manifest::open(dir.file("manifest.json", list.to_string()));
+        assert_eq!((manifest.problem.as_str(), manifest.entries.len()), ("", 2));
+        assert_eq!(manifest.entries[&70].missed, read, "{saved}");
+    }
+}
+
 /// The list that 1.0.0 and 1.1.0 made for two games (the same in both): read whole, saved back to the byte, and both
 /// games turned off from it with everything that was the user's in its place.
 #[test]

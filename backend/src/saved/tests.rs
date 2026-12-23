@@ -64,8 +64,23 @@ fn files_of_a_released_version_are_read_and_saved_back() {
     let path = dir.file("renodx.json", list.to_string());
     let read = RenodxList::load(&path);
     assert_eq!((read.mods.len(), read.format), (2, Some(RENODX_FORMAT)));
+    let path = dir.0.join("saved-again.json");
     read.save(&path).unwrap();
     assert_eq!(on_disk(&path).to_string(), list.to_string());
+}
+
+/// JSON that is whole but no object is damage too.
+#[test]
+fn a_file_that_is_no_object_comes_back_from_its_last_good_copy() {
+    let good = json!({"addon": false, "version": "6.4.1", "use_launch_options": true});
+    for bad in ["[]", "null", "5", "\"6.4.1\""] {
+        let dir = Scratch::new("no-object");
+        let path = dir.file("settings.json", good.to_string());
+        assert_eq!(Settings::load(&path).view(), good);
+        std::fs::write(&path, bad).unwrap();
+        assert_eq!(Settings::load(&path).view(), good, "{bad}");
+        assert_eq!(on_disk(&path), good, "{bad}");
+    }
 }
 
 #[test]

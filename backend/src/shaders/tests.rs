@@ -137,6 +137,24 @@ fn removing_a_package_leaves_files_another_one_has() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// JSON that is whole but no index is damage too: the packages stay listed, so they can still be removed.
+#[test]
+fn a_damaged_index_comes_back_from_its_last_good_copy() {
+    let good = json!({"a": ["Shaders/a.fx"], "b": []});
+    for bad in [
+        json!([]),
+        json!({"a": "Shaders/a.fx"}),
+        json!({"a": [1], "b": []}),
+    ] {
+        let dir = Scratch::new("damaged-index");
+        save_index(&dir.0, &super::Index::deserialize(&good).unwrap()).unwrap();
+        let path = dir.file("index.json", bad.to_string());
+        assert_eq!(json!(load_index(&dir.0)), good, "{bad}");
+        let there: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(there, good, "{bad}");
+    }
+}
+
 #[test]
 fn a_failed_package_download_changes_nothing() {
     let root = std::env::temp_dir().join(format!("reshade-nopkg-{}", std::process::id()));
