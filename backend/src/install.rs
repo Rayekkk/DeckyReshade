@@ -98,6 +98,34 @@ fn lexists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
+/// Whether something is there, also a dangling link; an error says neither.
+fn there(path: &Path) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The SHA-256 of a file, None when there is none; an error says neither.
+fn digest(path: &Path) -> Result<Option<String>, Error> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => dk::fs::sha256_file(path).map(Some),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// What was taken out of or renamed in a folder is on its disk before the list forgets it: the game may be on another
+/// disk than the list.
+fn sync_folder(folder: &Path) {
+    #[cfg(test)]
+    crate::tests::on_sync(folder);
+    // only a try: not every file system can, and Windows opens no folder
+    let _ = std::fs::File::open(folder).and_then(|folder| folder.sync_all());
+}
+
 /// The version in a ReShade DLL of any origin (its log line; empty when it has none), `None` for another file.
 fn reshade_version(path: &Path) -> Option<String> {
     static LINE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
@@ -1143,14 +1171,16 @@ fn undo_engine_ini(entry: &mut Entry, kept: &mut Vec<String>) -> Result<(), Erro
         return Ok(());
     };
     let (file, backup) = (path(&ini.path), backup_of(&ini.path));
-    let current = match file.is_file() {
-        true => Some(dk::fs::sha256_file(&file)?),
-        false => None,
-    };
+    if file.is_dir() {
+        kept.push(ENGINE_INI.into()); // the user's, and the original stays beside it
+        entry.engine_ini = None;
+        return Ok(());
+    }
+    let current = digest(&file)?;
     // what a kill left beside it
     let _ = std::fs::remove_file(old_tmp(&backup));
     let _ = dk::fs::sweep_temp(&path(&dirname(&ini.path)));
-    let original = dk::fs::sha256_file(&backup).ok();
+    let original = digest(&backup)?;
     let changed = current.as_ref().is_some_and(|c| *c != ini.sha256);
     let untouched = match &original {
         Some(original) => current.as_ref() == Some(original),
@@ -1163,7 +1193,15 @@ fn undo_engine_ini(entry: &mut Entry, kept: &mut Vec<String>) -> Result<(), Erro
         }
     } else if changed {
         kept.push(ENGINE_INI.into()); // changed since: the user's now (the original stays beside it)
-    } else if existed && backup.is_file() {
+    } else if existed && original.is_some() && file.is_symlink() {
+        // our values went into the file the link leads to
+        let options = WriteOptions {
+            mode: Some(ini.mode.unwrap_or(0o644)),
+            ..Default::default()
+        };
+        dk::fs::write_atomic(&file, Content::Bytes(&std::fs::read(&backup)?), &options)?;
+        std::fs::remove_file(&backup)?;
+    } else if existed && original.is_some() {
         if current.is_some() {
             chmod(&file, 0o644)?; // ours is read-only, which Windows will not replace
         }
@@ -1173,6 +1211,7 @@ fn undo_engine_ini(entry: &mut Entry, kept: &mut Vec<String>) -> Result<(), Erro
         chmod(&file, 0o644)?;
         std::fs::remove_file(&file)?;
     }
+    sync_folder(&path(&dirname(&ini.path)));
     entry.engine_ini = None;
     Ok(())
 }
@@ -1293,6 +1332,9 @@ pub fn finish(manifest: &mut Manifest) -> Vec<String> {
         if let Err(e) = dk::fs::sweep_temp(&folder) {
             warn!("leftover temp files in {}: {e}", folder.display());
         }
+        if let Some(wine) = &entry.wine {
+            let _ = dk::fs::sweep_temp(&path(&wine.prefix).join("pfx"));
+        }
         if entry.enabled_at.is_none() {
             match disable(manifest, appid) {
                 Ok(_) => names.push(entry.name),
@@ -1303,7 +1345,8 @@ pub fn finish(manifest: &mut Manifest) -> Vec<String> {
     names
 }
 
-/// Remove what we installed. Returns the files left because they changed.
+/// Remove what we installed. Returns the files left because they changed. When the system does not let a file go or come
+/// back, the game stays in the list, half off, and the next try (or the next start) goes on from there.
 pub fn disable(manifest: &mut Manifest, appid: u64) -> Result<Vec<String>, Error> {
     turn_off(manifest, appid, None)
 }
@@ -1318,7 +1361,8 @@ fn turn_off(
     let Some(mut entry) = manifest.entries.get(&appid).cloned() else {
         return Ok(vec![]);
     };
-    if !path(&entry.target_dir).is_dir() {
+    let reachable = path(&entry.target_dir).is_dir();
+    if !reachable {
         if !gone(&entry) {
             // an SD card taken out: forgetting the game would orphan its files
             return Err(Error::refusal(
@@ -1359,11 +1403,32 @@ fn turn_off(
     let again = again.filter(|setup| setup.target() == entry.target_dir && !backups.is_empty());
     let held = again.map(|setup| (setup, std::mem::take(&mut backups)));
     hand_over(manifest, appid, &entry, &mut files, &mut backups);
-    take_out(&entry, &files, &mut kept);
-    put_back(&folder, &backups, &mut kept);
-    if undo_engine_ini(&mut entry, &mut kept).is_err() {
-        kept.push(ENGINE_INI.into());
+    let mut failed = vec![];
+    take_out(&entry, &files, &mut kept, &mut failed);
+    put_back(&folder, &backups, &mut kept, &mut failed);
+    if let Err(e) = undo_engine_ini(&mut entry, &mut kept) {
+        failed.push(format!("{ENGINE_INI}: {}", e.shown()));
     }
+    if reachable && !folder.is_dir() {
+        failed.push("the game's folder is not available any more".into()); // its card was taken out meanwhile
+    }
+    if !failed.is_empty() {
+        // what is done already is passed over the next time
+        entry.files = files;
+        entry.backups = backups;
+        entry
+            .backups
+            .extend(held.into_iter().flat_map(|(_, held)| held));
+        if let Err(e) = manifest.record(appid, &mut entry) {
+            error!("disable {appid}: {}", e.message()); // the list on the disk has more to undo, not less
+        }
+        return Err(Error::refusal(format!(
+            "ReShade is not fully turned off ({}). The game stays in the list: turn ReShade off again when its files can \
+             be changed.",
+            failed.join("; ")
+        )));
+    }
+    sync_folder(&folder);
     if let Some((setup, held)) = held {
         let mut next = Entry::new(&setup.game.name, &entry.target_dir);
         next.exe = setup.exe.to_owned();
@@ -1381,47 +1446,52 @@ fn turn_off(
 }
 
 /// Deletes those of `files` that are still what we wrote.
-fn take_out(entry: &Entry, files: &Files, kept: &mut Vec<String>) {
+/// `failed`: those the system did not let go, with its reason.
+fn take_out(entry: &Entry, files: &Files, kept: &mut Vec<String>, failed: &mut Vec<String>) {
     for name in files.keys() {
         let file = path(&entry.target_dir).join(name);
         let taken = || -> Result<bool, Error> {
-            if !file.exists() {
-                return Ok(true);
-            }
-            let current = dk::fs::sha256_file(&file)?;
+            let Some(current) = digest(&file)? else {
+                return Ok(!file.is_dir()); // a folder in its place is not ours
+            };
             if entry.wrote(name, &current) {
                 std::fs::remove_file(&file)?;
                 return Ok(true);
             }
             Ok(entry.backups.get(name) == Some(&current)) // the game's own is back: `put_back` sees to it
         };
-        if !taken().unwrap_or(false) {
-            kept.push(name.clone());
+        match taken() {
+            Ok(true) => {}
+            Ok(false) => kept.push(name.clone()),
+            Err(e) => failed.push(format!("{name}: {}", e.shown())),
         }
     }
 }
 
 /// Puts back what was set aside, where the place is free.
-fn put_back(folder: &Path, backups: &Files, kept: &mut Vec<String>) {
+/// `failed`: those the system did not let back, with its reason.
+fn put_back(folder: &Path, backups: &Files, kept: &mut Vec<String>, failed: &mut Vec<String>) {
     for (name, sha256) in backups {
         let file = folder.join(name);
         let backup = folder.join(format!("{name}{BACKUP}"));
         let done = || -> Result<bool, Error> {
-            if !lexists(&backup) {
+            if !there(&backup)? {
                 return Ok(true);
             }
-            if !lexists(&file) {
+            if !there(&file)? {
                 std::fs::rename(&backup, &file)?;
                 return Ok(true);
             }
-            let own = dk::fs::sha256_file(&file)? == *sha256;
+            let own = digest(&file)?.as_ref() == Some(sha256);
             if own {
                 std::fs::remove_file(&backup)?; // the game put its own back (an update, Steam's file check)
             }
             Ok(own)
         };
-        if !done().unwrap_or(false) {
-            kept.push(format!("{name}{BACKUP}"));
+        match done() {
+            Ok(true) => {}
+            Ok(false) => kept.push(format!("{name}{BACKUP}")),
+            Err(e) => failed.push(format!("{name}{BACKUP}: {}", e.shown())),
         }
     }
 }

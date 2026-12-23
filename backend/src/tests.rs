@@ -3,8 +3,8 @@
 
 //! What the tests of several files share.
 
-use std::cell::Cell;
-use std::path::PathBuf;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 
 use dk::net::Cancel;
 use proptest::collection::vec;
@@ -14,15 +14,23 @@ use serde_json::Value;
 thread_local! {
     /// How many more times this thread saves a list of games before it panics there.
     pub(crate) static SAVES: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The folders this thread put on the disk, and "" for each save of a list of games.
+    pub(crate) static DISK: RefCell<Vec<PathBuf>> = const { RefCell::new(vec![]) };
 }
 
 /// `Manifest::save` calls this first.
 pub(crate) fn on_save() {
+    on_sync(Path::new(""));
     assert_ne!(
         SAVES.replace(SAVES.get().and_then(|n| n.checked_sub(1))),
         Some(0),
         "on trial"
     );
+}
+
+/// `install::sync_folder` calls this first.
+pub(crate) fn on_sync(folder: &Path) {
+    DISK.with_borrow_mut(|disk| disk.push(folder.to_owned()));
 }
 
 /// What the call answers when the plugin is already stopping: no request is sent.

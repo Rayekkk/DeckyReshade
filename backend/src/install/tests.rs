@@ -390,6 +390,7 @@ fn cut_a_wine_setting(registry: &str, was_on: bool) {
             }
             let _ = disable(&mut next, 70);
             assert_eq!(dir.read("prefix/pfx/user.reg"), registry, "{at}");
+            assert_eq!(dir.files("prefix/pfx"), [REGISTRY], "{at}");
         }
     }
 }
@@ -1957,6 +1958,114 @@ fn a_game_is_forgotten_when_uninstalled_not_when_its_card_is_out() {
     // the prefix Steam left behind has no setting of ours
     let reg = std::fs::read(card.join("steamapps/compatdata/70/pfx/user.reg")).unwrap();
     assert_eq!(reg, b"WINE\n");
+}
+
+/// A folder the system lets nobody write: the game stays in the list until its files are out.
+#[test]
+#[cfg(unix)]
+fn files_the_system_does_not_let_go_stay_on_record_until_they_are_out() {
+    if dk::fs::is_root() {
+        return; // root writes there
+    }
+    for (locked, what) in [
+        ("game", "dxgi.dll: Permission denied"),
+        ("cfg", "Engine.ini: Permission denied"),
+    ] {
+        for shared in [false, true] {
+            let at = format!("{locked}, shared {shared}");
+            let dir = Dir::new();
+            let mut manifest = dir.manifest();
+            dir.write("game/dxgi.dll", ANOTHER);
+            replace(&dir, &mut manifest).unwrap();
+            if shared {
+                dir.enable_as(&mut manifest, &dir.game(71, "game"), |s| {
+                    s.sources.remove(0);
+                    (s.api, s.engine_ini) = ("d3d9", None);
+                })
+                .unwrap();
+            }
+            chmod(&dir.at(locked), 0o555).unwrap();
+            for _ in 0..2 {
+                let e = disable(&mut manifest, 70).unwrap_err();
+                assert!(e.is_refusal() && e.message().contains(what), "{at}: {e}");
+                assert!(!e.message().contains("No such file"), "{at}: {e}");
+            }
+            // another API: refused as well, with nothing forgotten
+            change_api(&dir, &mut manifest, 70, "d3d11").unwrap_err();
+            chmod(&dir.at(locked), 0o755).unwrap();
+            // the next start goes on
+            let mut next = dir.manifest();
+            assert_eq!(finish(&mut next), ["Game"], "{at}");
+            assert_eq!(next.entries.len(), usize::from(shared), "{at}");
+            if shared {
+                assert_eq!(disable(&mut next, 71).unwrap(), [""; 0], "{at}");
+            }
+            assert_eq!(dir.read("game/dxgi.dll"), ANOTHER, "{at}");
+            dir.remove("game/dxgi.dll");
+            dir.assert_off(&at);
+        }
+    }
+}
+
+/// What cannot be read is not the user's either.
+#[test]
+#[cfg(unix)]
+fn a_file_that_cannot_be_read_keeps_the_game_in_the_list() {
+    if dk::fs::is_root() {
+        return; // root reads it
+    }
+    for name in ["game/dxgi.dll", "cfg/Engine.ini", ENGINE_BACKUP] {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        dir.enable(&mut manifest).unwrap();
+        chmod(&dir.at(name), 0).unwrap();
+        let e = disable(&mut manifest, 70).unwrap_err();
+        assert!(e.message().contains("Permission denied"), "{name}: {e}");
+        chmod(&dir.at(name), 0o644).unwrap();
+        assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0], "{name}");
+        dir.assert_off(name);
+    }
+}
+
+#[test]
+fn a_folder_in_place_of_a_dll_stays() {
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    dir.remove("game/dxgi.dll");
+    std::fs::create_dir(dir.at("game/dxgi.dll")).unwrap();
+    assert_eq!(disable(&mut manifest, 70).unwrap(), ["dxgi.dll"]);
+    assert!(dir.at("game/dxgi.dll").is_dir() && manifest.entries.is_empty());
+}
+
+/// The files are on their disk before the list forgets them.
+#[test]
+fn a_folder_is_on_the_disk_before_its_game_leaves_the_list() {
+    use crate::tests::DISK;
+    let dir = Dir::new();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    DISK.take();
+    disable(&mut manifest, 70).unwrap();
+    let disk = DISK.take();
+    let last = [dir.at("cfg"), dir.at("game"), PathBuf::new()];
+    assert_eq!(disk[disk.len() - 3..], last);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_linked_engine_ini_comes_back_where_the_link_leads() {
+    let dir = Dir::new();
+    std::fs::create_dir(dir.at("sync")).unwrap();
+    std::fs::rename(dir.at("cfg/Engine.ini"), dir.at("sync/Engine.ini")).unwrap();
+    std::os::unix::fs::symlink(dir.at("sync/Engine.ini"), dir.at("cfg/Engine.ini")).unwrap();
+    let mut manifest = dir.manifest();
+    dir.enable(&mut manifest).unwrap();
+    assert!(dir.read("sync/Engine.ini").contains("r.HDR=1"));
+    assert_eq!(disable(&mut manifest, 70).unwrap(), [""; 0]);
+    assert!(dir.at("cfg/Engine.ini").is_symlink());
+    assert_eq!(dir.read("sync/Engine.ini"), "[Core]\r\na=1\r\n");
+    dir.assert_off("off");
 }
 
 // ---- generated files ----

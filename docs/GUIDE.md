@@ -160,6 +160,7 @@ the official store stay installed, but get no update offers while it is selected
 | "…set aside earlier in the game folder, is another file…" | Two different files of yours have been in ReShade's place: in Desktop Mode, move or delete the one you do not need (`dxgi.dll` or `dxgi.dll.deckyreshade-backup`), then try again |
 | "Not updated to ReShade …, because their ReShade file is not the plugin's" | The DLL was there before you turned ReShade on, or something replaced it since; the game's page says what it is and what to do |
 | "The game's folder is not available" | Its SD card is out; put it back and try again |
+| "ReShade is not fully turned off (…)" | The system did not let the named files be changed, for example on an SD card that turned read-only; when they can be changed again, turn ReShade off once more, or restart Decky |
 | Washed-out or too bright HDR | Turn on HDR in Steam's display settings, and use AutoHDR or RenoDX, not both |
 | "AutoHDR could not switch … to HDR" | The AutoHDR add-on does not work with this game; turn AutoHDR off for it, or use a RenoDX mod if there is one |
 | "Could not check for a new ReShade" | reshade.me is unreachable; games keep their ReShade, it checks again at the first start of Decky a day later, or at once with **Check for a new ReShade now** |
