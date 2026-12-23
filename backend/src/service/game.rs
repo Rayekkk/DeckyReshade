@@ -200,9 +200,7 @@ impl Reshade {
         }
         let file = inside(&game, &exe).map(|file| paths::path(&file));
         let Some(file) = file.filter(|file| file.is_file()) else {
-            return refuse(
-                "That executable is not in the game's folder any more; close and reopen this menu.",
-            );
+            return refuse(install::EXE_GONE);
         };
         let info = dk::blocking(move || Ok(games::pe_info(&file))).await?;
         let Some(info) = info else {
@@ -350,6 +348,12 @@ impl Reshade {
         let problem = self.manifest.borrow().problem.clone();
         if !problem.is_empty() {
             return Err(Error::refusal(problem)); // what was put where is unknown: nothing is removed blindly
+        }
+        if self
+            .entry(appid)
+            .is_some_and(|e| !paths::path(&e.target_dir).is_dir())
+        {
+            self.clone().scan_games(()).await?; // moved since the last scan: our files went along
         }
         let _lock = self.lock.lock().await;
         let kept = self.change(move |m| install::disable(m, appid)).await?;

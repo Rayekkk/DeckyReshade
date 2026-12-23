@@ -96,6 +96,8 @@ Known differences from 1.1.0, not in the cases:
   with an Engine.ini the entry stays, half off. 1.1.0 took both for deleted.
 - A file that cannot be removed, read or put back when a game is turned off is a refusal that names it, and the entry
   stays, half off, for the next try or the next start; 1.1.0 named the file among those kept and forgot the game.
+- A game that went from its folder between the checks of `enable_game` and its work on the files is refused; 1.1.0 made the
+  folder again. `disable_game` scans the library first when the game's folder is not there; 1.1.0 forgot a moved game.
 - A game whose program folder was deleted is turned off; 1.1.0 refused it as out of reach.
 - An `Engine.ini` that is a link stays one, and the file it leads to gets its text back, once it is there; 1.1.0 put a file
   in its place.

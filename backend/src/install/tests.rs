@@ -1242,6 +1242,8 @@ fn a_game_set_up_for_another_program_or_api_is_turned_off_first() {
     let dir = Dir::new();
     let mut manifest = dir.manifest();
     dir.enable(&mut manifest).unwrap();
+    std::fs::create_dir(dir.at("game/bin")).unwrap();
+    std::fs::write(dir.at("game/bin/game.exe"), "x").unwrap();
     let (files, entries) = (dir.files("game"), manifest.entries.clone());
     for (exe, api) in [("bin/game.exe", "dxgi"), ("game.exe", "d3d9")] {
         let e = dir
@@ -1532,6 +1534,7 @@ fn a_game_in_another_folder_has_no_say_in_this_ones_files() {
     let dir = Dir::new();
     let mut manifest = dir.manifest();
     std::fs::create_dir(dir.at("game2")).unwrap();
+    std::fs::write(dir.at("game2/game.exe"), "x").unwrap();
     dir.write("game/dxgi.dll", "ReShade v1"); // the user's, the same as ours
     dir.enable(&mut manifest).unwrap();
     dir.enable_as(&mut manifest, &dir.game(71, "game2"), |s| {
@@ -2088,6 +2091,34 @@ fn a_file_given_back_is_not_taken_out_by_the_next_try() {
             assert_eq!(dir.read("game/dxgi.dll"), dll, "{at}");
             dir.remove("game/dxgi.dll");
             dir.assert_off(&at);
+        }
+    }
+}
+
+/// Turning on makes no folder: not for Engine.ini where the prefix went, nor behind a link to a drive that is out.
+#[test]
+#[cfg(unix)]
+fn an_engine_ini_whose_folder_went_is_not_made_anew() {
+    for linked in [true, false] {
+        let dir = Dir::new();
+        let mut manifest = dir.manifest();
+        std::fs::rename(dir.at("cfg"), dir.at("out")).unwrap();
+        if linked {
+            std::fs::create_dir_all(dir.at("cfg")).unwrap();
+            std::fs::create_dir(dir.at("mount")).unwrap();
+            let ini = dir.at("mount/sync/Engine.ini");
+            std::os::unix::fs::symlink(ini, dir.at("cfg/Engine.ini")).unwrap();
+        }
+        let e = dir.enable(&mut manifest).unwrap_err();
+        assert!(
+            e.message().contains("settings folder is not available"),
+            "{e}"
+        );
+        assert!(manifest.entries.is_empty());
+        assert_eq!(dir.files("game"), [COMPILER, "game.exe"]);
+        match linked {
+            true => assert_eq!(dir.files("mount"), [""; 0]),
+            false => assert!(!dir.at("cfg").exists()),
         }
     }
 }

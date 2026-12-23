@@ -274,6 +274,74 @@ fn a_reshade_replaced_once_is_not_asked_about_again() {
     assert_eq!(std::fs::read_to_string(&dll).unwrap(), theirs);
 }
 
+/// Steam moves the game to another library, or removes it, while a call waits for a download or for other work.
+#[test]
+fn a_game_that_went_while_a_call_waited_gets_no_files_at_its_old_place() {
+    for (was_on, moved) in [(false, true), (false, false), (true, true)] {
+        let at = format!("was on {was_on}, moved {moved}");
+        let rig = Rig::new("went");
+        let new = rig.steam.library("lib2").join("steamapps/common/Game");
+        if was_on {
+            assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+        }
+        let reshade = rig.reshade.clone();
+        let args = (
+            10,
+            "game.exe".into(),
+            "d3d11".into(),
+            false,
+            "".into(),
+            false,
+        );
+        let went = async {
+            let lock = reshade.lock.lock().await;
+            let call = tokio::task::spawn_local(reshade.clone().enable_game(args));
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            assert!(!call.is_finished());
+            std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+            std::fs::rename(&rig.game, &new).unwrap();
+            if !moved {
+                std::fs::remove_dir_all(&new).unwrap();
+            }
+            drop(lock);
+            let error = call.await.unwrap().unwrap_err();
+            Ok(json!(error.message()))
+        };
+        let error = rig.run(went);
+        assert!(
+            error.as_str().unwrap().contains("not in the game's folder"),
+            "{at}: {error}"
+        );
+        assert!(!rig.game.exists(), "{at}");
+        let entries = rig.reshade.manifest.borrow().entries.len();
+        assert_eq!(
+            entries,
+            usize::from(was_on),
+            "{at}: what is in the moved folder stays known"
+        );
+    }
+}
+
+/// The same between the last scan and turning off: the files that went with the game are taken out of its new folder.
+#[test]
+fn a_game_moved_since_the_scan_is_turned_off_where_it_is() {
+    let rig = Rig::new("moved-off");
+    let before = rig.files();
+    assert_eq!(rig.enable("game.exe", "dxgi", false, "")["ok"], true);
+    let lib = rig.steam.library("lib2");
+    for part in ["common/Game", "appmanifest_10.acf"] {
+        let new = lib.join("steamapps").join(part);
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::rename(rig.steam.root.join("steamapps").join(part), new).unwrap();
+    }
+    assert_eq!(rig.disable(), json!({"ok": true, "kept": []}));
+    assert!(rig.reshade.manifest.borrow().entries.is_empty());
+    let left = std::fs::read_dir(lib.join("steamapps/common/Game")).unwrap();
+    let mut left: Vec<_> = left.map(|e| e.unwrap().file_name()).collect();
+    left.retain(|name| name != install::INI);
+    assert_eq!(left.len(), before.len(), "{left:?}");
+}
+
 #[test]
 fn turning_off_names_the_file_the_user_changed() {
     let rig = Rig::new("kept");

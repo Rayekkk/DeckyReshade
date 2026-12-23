@@ -36,6 +36,8 @@ use crate::paths::{self, path};
 
 pub const COMPILER: &str = "d3dcompiler_47.dll";
 pub const INI: &str = "ReShade.ini";
+pub const EXE_GONE: &str =
+    "That executable is not in the game's folder any more; close and reopen this menu.";
 pub const PRESET: &str = "ReShadePreset.ini";
 pub const LOG: &str = "ReShade.log";
 const ENGINE_INI: &str = "Engine.ini";
@@ -869,6 +871,7 @@ fn wrap(what: &str, e: Error) -> Error {
 /// Install ReShade for one game; when that fails, a game that was off is left as it was, and one whose file was already
 /// being set aside is turned off, which puts it back.
 pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
+    check_there(setup)?;
     let appid = setup.game.appid;
     let on = |m: &Manifest| {
         let entry = m.entries.get(&appid);
@@ -895,12 +898,28 @@ pub fn enable(manifest: &mut Manifest, setup: &Setup) -> Result<(), Error> {
     result
 }
 
+/// The game may have been moved or removed since the library was scanned, and a write makes the folders it misses.
+fn check_there(setup: &Setup) -> Result<(), Error> {
+    if !path(&join(&setup.game.install_dir, setup.exe)).is_file() {
+        return Err(Error::refusal(EXE_GONE));
+    }
+    if let Some(ini) = &setup.engine_ini
+        && (dead_link(&path(&ini.path)) || !path(&dirname(&ini.path)).is_dir())
+    {
+        return Err(Error::refusal(
+            "The game's settings folder is not available (is its SD card in?).",
+        ));
+    }
+    Ok(())
+}
+
 /// Turn a game off and on again with other choices. What was set aside in its folder stays so (the user has not turned
 /// ReShade off there); when this fails, the game is off and has it back, unless it was refused before any change.
 pub fn set_up_again(manifest: &mut Manifest, setup: &Setup, build: &Path) -> Result<(), Error> {
     let appid = setup.game.appid;
     let (api, bits, replace) = (setup.api, setup.bits, setup.replace);
     let target = setup.target();
+    check_there(setup)?;
     check_dll(manifest, appid, &target, api, bits, build, replace)?;
     turn_off(manifest, appid, Some(setup))?;
     enable(manifest, setup)

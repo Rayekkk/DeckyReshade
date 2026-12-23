@@ -47,6 +47,8 @@ All notable changes to DeckyReshade, newest first.
 - Taking the SD card out right after turning ReShade off could leave the plugin's files in the game for good.
 - A game whose program folder was deleted can be turned off.
 - An `Engine.ini` that is a link stays a link.
+- A game that Steam moves or removes while a RenoDX mod downloads no longer gets ReShade in a new folder at its old place.
+- Turning ReShade off in a game moved since the library was scanned takes the files out of its new folder.
 - Turning ReShade off while the game's Wine prefix is on a card or drive that is out no longer leaves the plugin's settings
   in it for good: the game stays in the list until the prefix is back.
 - Two games that share an engine-wide RenoDX mod can be turned on at the same time; one of them could fail while both
