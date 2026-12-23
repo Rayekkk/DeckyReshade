@@ -15,6 +15,9 @@ All notable changes to DeckyReshade, newest first.
 
 ### 🔧 Changed
 
+- **Games:** the game's page says how to open ReShade (Home) also after you turn it on, and that a new game starts with no
+  effects on.
+- **Games:** the switch of a Vulkan game says why it cannot be turned on.
 - **Panel:** the message of an unexpected error no longer names an internal error type.
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - **Plugin:** the backend is a native program instead of Python. Games set up, the downloaded ReShade, shaders and

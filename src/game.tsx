@@ -172,7 +172,9 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
         <PanelSection title="ReShade">
           {row(
             <ToggleField label="ReShade in this game" checked={!!info.enabled} disabled={busyHere || (!info.enabled && !supported)}
-              description={<LastRun log={info.log} enabled={!!info.enabled} />} onChange={on => apply(on)} />,
+              description={!info.enabled && !supported
+                ? "This game uses Vulkan, which is not supported. If it has a DirectX mode, pick that under Graphics API below."
+                : <LastRun log={info.log} enabled={!!info.enabled} />} onChange={on => apply(on)} />,
           )}
           {other?.reshade && row(
             <ActionButton disabled={busyHere} onClick={() => apply(true, { replace: true })}
@@ -188,7 +190,11 @@ export const GamePage: FC<{ game: State["games"][number]; state: State; working:
               + "To get ReShade back, turn it off here, remove that file and turn it on again."}
           </div>)}
           {info.anticheat && row(<div style={errorStyle}>{ANTICHEAT_WARNING}</div>)}
-          {!info.enabled && row(<div style={muted}>Then restart the game and press Home to open ReShade.</div>)}
+          {supported && (!other || other.reshade) && row(<div style={muted}>
+            {(info.enabled ? "In the game, press Home to open ReShade and pick effects there"
+              + (info.autohdr ? "." : "; a new game starts with none on.") : "Then restart the game and press Home to open ReShade.")
+              + " No keyboard? Map Home to a back button in the game's controller layout."}
+          </div>)}
           {state.settings.use_launch_options && supported && row(
             <ActionButton disabled={busyHere} onClick={() => copyLaunchOptions(game.name, effective)}
               description={<span style={{ overflowWrap: "anywhere" }}>Add to the game's launch options: {state.launch_options[effective]}</span>}>

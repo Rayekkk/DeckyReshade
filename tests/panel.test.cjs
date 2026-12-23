@@ -155,6 +155,37 @@ test('a dropdown menu outside the QAM: the panel comes back on the game page and
   assert.ok(!find(tree, 'ToggleField', 'ReShade in this game'), 'a fresh open: the main page');
 });
 
+test('the way to open ReShade is on the page also after it is on; a Vulkan game says why it cannot be', async () => {
+  const h = panel();
+  h.running = { appid: 80 };
+  const none = { installed: '', auto: '', mod: null };
+  let tree = await open(h, state());
+  const shown = async info => {
+    tree = await open(h, state());
+    find(tree, 'Field', 'This game: Hades').props.onActivate();
+    h.render();
+    h.respond('get_game', gameInfo({ renodx: none, ...info }));
+    await settle();
+    return h.render();
+  };
+  tree = await shown({});
+  assert.ok(findText(tree, 'press Home to open ReShade and pick effects there; a new game starts with none on. No keyboard?'));
+  tree = await shown({ autohdr: true });  // its first preset has one effect on
+  assert.ok(findText(tree, 'pick effects there. No keyboard?'));
+  tree = await shown({ enabled: false, api: null });
+  assert.ok(findText(tree, 'Then restart the game and press Home'));
+  tree = await shown({ enabled: false, api: null, detected_api: 'vulkan' });
+  const toggle = find(tree, 'ToggleField', 'ReShade in this game').props;
+  assert.equal(toggle.disabled, true);
+  assert.match(String(toggle.description), /uses Vulkan, which is not supported.*Graphics API below/);
+  assert.equal(findText(tree, 'press Home'), undefined);
+  find(tree, 'DropdownItem', 'Graphics API').props.onChange({ data: 'd3d11' });
+  h.render();
+  tree = h.render();
+  assert.equal(find(tree, 'ToggleField', 'ReShade in this game').props.disabled, false);
+  assert.ok(findText(tree, 'press Home'));
+});
+
 test('HDR: HDR off in Steam is said with a way there, and AutoHDR tells what the last start did', async () => {
   const h = panel({ settingsStore: { m_ClientSettings: { gamescope_hdr_enabled: false } } });
   h.running = { appid: 80 };

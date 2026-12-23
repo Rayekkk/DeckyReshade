@@ -68,7 +68,7 @@ with its RenoDX status. A game's page has three parts:
 
 | Part | What is in it |
 |---|---|
-| **ReShade** | The switch, and when ReShade last started in the game with its errors; **Replace with ReShade …** when the folder has a ReShade DeckyReshade did not put there |
+| **ReShade** | The switch, when ReShade last started in the game with its errors, and how to open it: the Home key, which you can map to a back button in the game's controller layout. A new game starts with no effects on; you pick them in ReShade. **Replace with ReShade …** when the folder has a ReShade DeckyReshade did not put there |
 | **HDR** | **Open display settings** when HDR is off in Steam; **AutoHDR** and what its last start did; the game's **RenoDX mod** with its status, maintainer and the list's note in a frame (green working, yellow in progress, red anything else), **Use the RenoDX mod**, **Update RenoDX mod**, and **Another RenoDX mod** when the match is wrong or missing |
 | **Advanced** | **Executable** (the one running right now is marked), **Graphics API** (Auto, or DirectX 10/11/12, Direct3D 8/9, 10, 11, 12, OpenGL, or dinput8 as a last resort) and **Show ReShade log** |
 
@@ -156,6 +156,7 @@ the official store stay installed, but get no update offers while it is selected
 | Every effect fails with "unrecognized compiler target 'vs_5_1'" | The game's own shader compiler is too old for DirectX 12: turn ReShade off and on again for the game, and DeckyReshade puts a newer one in (the game's is kept) |
 | "No Windows executable found" | Steam runs the native Linux version; force Proton in the game's compatibility settings |
 | "…is a ReShade that DeckyReshade did not put there" | Press **Replace with ReShade …** on the game's page; the old file is kept and comes back when you turn ReShade off there |
+| "This game uses Vulkan, which is not supported" | If the game has a DirectX mode, switch the game to it and pick it under **Graphics API** |
 | "…already exists in the game folder and is not ours" | A mod uses the same file name; the plugin leaves it alone |
 | "…set aside earlier in the game folder, is another file…" | Two different files of yours have been in ReShade's place: in Desktop Mode, move or delete the one you do not need (`dxgi.dll` or `dxgi.dll.deckyreshade-backup`), then try again |
 | "Not updated to ReShade …, because their ReShade file is not the plugin's" | The DLL was there before you turned ReShade on, or something replaced it since; the game's page says what it is and what to do |
