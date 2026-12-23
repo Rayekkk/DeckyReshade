@@ -105,6 +105,11 @@ fn the_wiki_list_offers_only_files_from_known_authors() {
         [0, 1, 2].map(|i| mods[i].status.as_str()),
         ["working", "wip", "other"]
     );
+    // an engine mod's games are by the account its file is from
+    assert_eq!(
+        [0, 1, 2, 3].map(|i| mods[i].maintainer.as_str()),
+        ["Ann", "Eve", "Bob", "mqhaji"]
+    );
     // engine mods: installable only when working and without steps done by hand
     assert_eq!([3, 4, 5, 6].map(|i| bits(i).len()), [1, 1, 0, 0]);
     assert_eq!(mods[3].engine_ini, engine_ini_all());

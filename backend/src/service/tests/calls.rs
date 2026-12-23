@@ -440,6 +440,36 @@ fn a_game_changes_between_its_64_bit_and_32_bit_program() {
             std::fs::read_to_string(rig.game.join("dxgi.dll")).unwrap(),
             data
         );
+        // opened without a pick, the page is on the program the game is on with, offered once and in its place
+        let page = rig.page();
+        assert_eq!(page["exe"], exe);
+        let offered = page["candidates"].as_array().unwrap().iter();
+        let offered: Vec<_> = offered.map(|c| c["exe"].as_str().unwrap()).collect();
+        assert_eq!(offered, ["game.exe", "old.exe"], "on with {exe}");
+    }
+}
+
+#[test]
+fn the_page_shows_the_picked_mod_with_its_author_and_source() {
+    let rig = Rig::new("mod-view");
+    std::fs::write(rig.game.join("old.exe"), pe(32, &["d3d11.dll"])).unwrap();
+    let saved = json!([{
+        "name": "Alpha", "maintainer": "Ann", "status": "working", "note": "Set HDR on",
+        "page": "https://www.nexusmods.com/a/1",
+        "files": {"64": "https://mqhaji.github.io/renodx/a.addon64",
+                  "32": "https://clshortfuse.github.io/renodx/a.addon32"},
+    }]);
+    rig.reshade.renodx.borrow_mut().mods = crate::renodx::saved(&saved);
+    for (exe, host) in [
+        ("game.exe", "github.com/mqhaji"),
+        ("old.exe", "github.com/clshortfuse"),
+    ] {
+        let page = rig.call("get_game", json!([10, exe, "Alpha"]));
+        let shown = json!({
+            "name": "Alpha", "maintainer": "Ann", "status": "working", "note": "Set HDR on",
+            "page": "https://www.nexusmods.com/a/1", "files": ["32", "64"], "host": host,
+        });
+        assert_eq!(page["renodx"]["mod"], shown, "{exe}");
     }
 }
 
@@ -592,6 +622,13 @@ fn an_opengl_game_gets_a_wine_setting_only_while_it_is_closed() {
     assert_eq!(rig.enable("game.exe", "opengl32", false, "")["ok"], true);
     let text = now().1;
     assert!(text.contains("\"opengl32\"=\"native,builtin\""), "{text}");
+    // the same choices again take nothing out first, so the game may run
+    let on = now();
+    let game = Running::new("sh", ("STEAM_COMPAT_DATA_PATH", prefix.to_str().unwrap()));
+    let answer = rig.enable("game.exe", "opengl32", false, "");
+    drop(game);
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(now(), on);
     assert_eq!(rig.disable()["ok"], true);
     assert_eq!(now().1, before.1);
     // with launch options Wine is the user's

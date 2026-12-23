@@ -13,20 +13,66 @@ fn take_addon_build(rig: &Rig) {
     rig.reshade.release.borrow_mut().addon = Some(false);
 }
 
-#[test]
-fn what_changed_during_a_download_stops_the_turn_on() {
-    let rig = Rig::new("check-again");
-    let wanted = |autohdr, renodx: Option<Mod>| Wanted {
+fn wanted(rig: &Rig, choices: Choices, renodx: Option<Mod>) -> Wanted {
+    Wanted {
         game: rig.reshade.game(10).unwrap(),
         install_dir: paths::text(&rig.game),
         exe: "game.exe".into(),
         api: "dxgi".into(),
         bits: 64,
-        choices: Choices {
+        choices,
+        renodx,
+    }
+}
+
+/// Only the add-ons of the last choices are in the game, also when just a mod's file has a new name.
+#[test]
+fn other_add_ons_take_the_place_of_the_old_ones() {
+    let rig = Rig::new("add-ons");
+    for name in ["a.addon64", "a-2.addon64"] {
+        let file = rig.reshade.renodx_root().join(name);
+        rig.steam.file(&file, name.as_bytes());
+    }
+    let alpha = |file: &str| Choices {
+        renodx: "Alpha".into(),
+        renodx_file: Some(file.into()),
+        ..Default::default()
+    };
+    let autohdr = Choices {
+        autohdr: true,
+        ..Default::default()
+    };
+    for (choices, there) in [
+        (autohdr.clone(), Some("AutoHDR.addon64")),
+        (Choices::default(), None),
+        (alpha("a.addon64"), Some("a.addon64")),
+        (alpha("a-2.addon64"), Some("a-2.addon64")),
+        (autohdr, Some("AutoHDR.addon64")),
+        (alpha("a.addon64"), Some("a.addon64")),
+        (Choices::default(), None),
+    ] {
+        let wanted = wanted(&rig, choices.clone(), None);
+        rig.run(async {
+            let set_up = rig.reshade.set_up(wanted, String::new(), None, false);
+            set_up.await.map(|()| Value::Null)
+        });
+        let names = std::fs::read_dir(&rig.game).unwrap();
+        let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+        let add_ons: Vec<String> = names.filter(|n| n.contains(".addon")).collect();
+        assert_eq!(add_ons, Vec::from_iter(there), "{choices:?}");
+        assert!(rig.game.join("dxgi.dll").exists(), "{choices:?}");
+    }
+}
+
+#[test]
+fn what_changed_during_a_download_stops_the_turn_on() {
+    let rig = Rig::new("check-again");
+    let wanted = |autohdr, renodx: Option<Mod>| {
+        let choices = Choices {
             autohdr,
             ..Default::default()
-        },
-        renodx,
+        };
+        wanted(&rig, choices, renodx)
     };
     let with_mod = || wanted(false, Some(Mod::default()));
     let prefix = rig.steam.root.join("steamapps/compatdata/10");
