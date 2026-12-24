@@ -17,7 +17,7 @@
 
 <table>
 <tr>
-<td align="center" width="33%"><a href="docs/screenshots/game.png"><img src="docs/screenshots/game.png" alt="Page of Satisfactory with ReShade on and a RenoDX mod"></a><br><a href="docs/GUIDE.md#games">A game</a></td>
+<td align="center" width="33%"><a href="docs/screenshots/game.png"><img src="docs/screenshots/game.png" alt="Page of Hollow Knight with ReShade on and a RenoDX mod"></a><br><a href="docs/GUIDE.md#games">A game</a></td>
 <td align="center" width="33%"><a href="docs/screenshots/games.png"><img src="docs/screenshots/games.png" alt="List of games with ReShade and RenoDX status"></a><br><a href="docs/GUIDE.md#games">Games</a></td>
 <td align="center" width="33%"><a href="docs/screenshots/shaders.png"><img src="docs/screenshots/shaders.png" alt="Installed shader packages and the package list"></a><br><a href="docs/GUIDE.md#shaders">Shaders</a></td>
 </tr>
