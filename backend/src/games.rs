@@ -206,7 +206,12 @@ pub fn scan(steam_root: &Path) -> Vec<Game> {
             {
                 continue;
             }
-            let title = title.first().unwrap_or(installdir).clone();
+            // Steam names some games only "appid_588650" (Dead Cells): that is no name
+            let title = title
+                .first()
+                .filter(|t| **t != format!("appid_{appid}"))
+                .unwrap_or(installdir)
+                .clone();
             let install_dir = apps.join("common").join(path(installdir));
             if TOOLS.is_match(&title) || !install_dir.is_dir() {
                 continue;

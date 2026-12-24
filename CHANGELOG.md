@@ -85,6 +85,7 @@ All notable changes to DeckyReshade, newest first.
 - Changing the add-on build while another switch runs no longer leaves the panel showing another build than games use, or
   a game with a mod that cannot load.
 - A Steam game with a quote or a backslash in its name is in the list, under its correct name.
+- A game that Steam's own file names only "appid_588650" (Dead Cells) is shown with its folder's name.
 - Turning ReShade on no longer breaks a shader folder with a comma in its name in a game's `ReShade.ini`, or splits a
   line with an unusual character there or in `Engine.ini`.
 - When the menu is opened again while a game is still being changed, its page says so and shows how the change ended. It

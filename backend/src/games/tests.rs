@@ -456,6 +456,28 @@ fn a_running_executable_that_looks_like_a_launcher_is_still_offered_first() {
 }
 
 #[test]
+fn a_game_steam_named_only_by_its_number_has_its_folders_name() {
+    let steam = Scratch::new("numbered");
+    for (id, name, folder) in [
+        (588650, "appid_588650", "Dead Cells"),
+        (7, "appid_588650", "Other"),
+        (8, "Hades", "Hades Folder"),
+    ] {
+        steam.file(
+            &format!("steamapps/appmanifest_{id}.acf"),
+            format!("\"appid\" \"{id}\"\n\"name\" \"{name}\"\n\"installdir\" \"{folder}\"\n"),
+        );
+        std::fs::create_dir_all(steam.0.join("steamapps/common").join(folder)).unwrap();
+    }
+    let games = scan(&steam.0);
+    let names: Vec<_> = games.iter().map(|g| (g.appid, g.name.as_str())).collect();
+    assert_eq!(
+        names,
+        [(7, "appid_588650"), (588650, "Dead Cells"), (8, "Hades")]
+    );
+}
+
+#[test]
 fn a_quote_or_backslash_in_a_name_is_read_as_steam_wrote_it() {
     let steam = Scratch::new("names");
     std::fs::create_dir_all(steam.0.join("steamapps/common/Game")).unwrap();
