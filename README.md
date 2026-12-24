@@ -62,6 +62,8 @@ before you uninstall it.
 | **Games** | Windows games run through Proton. Native Linux and [Vulkan games](docs/GUIDE.md#what-works-and-what-does-not) do not work |
 | **HDR** | For AutoHDR and RenoDX: an HDR screen, with HDR turned on in Steam's display settings |
 
+Version 2.0.0 has been tested only on the Legion Go 2 so far; the Legion Go S was tested with an earlier version.
+
 Not checked yet: DirectX 8 and 10 games, non-Steam games, and how AutoHDR looks (I only confirmed in the logs that it turns HDR on).
 
 ## Compatibility
@@ -102,7 +104,7 @@ Plugins from the official store stay installed, but get no update offers while t
 2. In **Decky → Settings → General**, turn on **Developer mode**.
 3. Open **Developer**, choose **Install Plugin from ZIP** and select the file.
 
-The plugin is called **ReShade** in Decky's menu.
+The plugin is called **DeckyReshade** in Decky's menu; its page is titled **ReShade**.
 
 ### Updating and uninstalling
 
@@ -111,7 +113,7 @@ The plugin is called **ReShade** in Decky's menu.
 
 ## Quick start
 
-1. Open **ReShade** in Decky and follow the setup. The recommended choices are fine for single-player games.
+1. Open **DeckyReshade** in Decky and follow the setup. The recommended choices are fine for single-player games.
 2. Start a game, open the plugin, choose the game at the top and turn on **ReShade in this game**.
 3. Restart the game and press **Home** to open ReShade. Without a keyboard, map Home to a back button in the game's controller layout.
 4. After you quit, the game's page shows whether ReShade started and what failed.

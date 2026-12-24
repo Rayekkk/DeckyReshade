@@ -99,7 +99,8 @@ All notable changes to DeckyReshade, newest first.
 
 - With **Latest**, a new ReShade that comes with a plugin update reaches the games when Decky starts next. It could wait
   a day or longer, until the next check of reshade.me.
-- A switch of the build or version that a restart cut off is finished at the next start. The panel showed the new choice
+- A switch of the build or version that a crash or power loss cut off is finished at the next start; if the plugin is
+  stopped normally while ReShade still downloads, the switch is undone. The panel showed the new choice
   while games kept the old ReShade. The add-on build has to be picked again: some online games do not allow it.
 
 **Panel**
