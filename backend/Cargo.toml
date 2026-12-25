@@ -17,7 +17,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v1.0.0", version = "=1.0.0", features = ["update"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v1.1.0", version = "=1.1.0", features = ["update"] }
 # the order of games and files, as in manifest.json (what serde_json's Map is made of)
 indexmap = { version = "2", features = ["serde"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
@@ -31,7 +31,7 @@ zip = { version = "9.9", default-features = false, features = ["deflate-flate2"]
 
 [dev-dependencies]
 # dk::fs::fault, dk::steam::fake
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v1.0.0", version = "=1.0.0", features = ["steam", "testing"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v1.1.0", version = "=1.1.0", features = ["steam", "testing"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
